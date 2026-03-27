@@ -1,51 +1,47 @@
-"""
-SentinelAI - AI-Powered SAR Narrative Generator with Audit Trail
-Streamlit Application
-=====================
-A fintech compliance dashboard for AML Analysts, Compliance Officers, and Regulators.
-Replicates thehReact frontend with identical UI/UX, layout, and styling.
-
-Requirements:
-    pip install streamlit pandas plotly
-
-Run:
-    streamlit run sentinel_ai_app.py
-"""
 import warnings
 warnings.filterwarnings("ignore")
-import streamlit as st
-import pandas as pd
-import joblib
-import numpy as np
-from datetime import datetime
 
-# 🔥 MODEL LOAD
-model = joblib.load("saved_model/fraud_model.pkl")
-scaler = joblib.load("saved_model/scaler.pkl")
-
-features = [
-    "amount_ngn",
-    "velocity_score",
-    "geo_anomaly_score",
-    "spending_deviation_score",
-    "txn_count_last_1h",
-    "txn_count_last_24h",
-    "merchant_fraud_rate",
-    "channel_risk_score",
-    "location_fraud_risk",
-    "persona_fraud_risk",
-    "is_device_shared",
-    "is_ip_shared",
-    "is_night_txn",
-    "is_weekend"
-]
 import streamlit as st
+import streamlit.components.v1 as st_components
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
+import joblib
+import numpy as np
 from datetime import datetime
 import json
 import time
+import sys
+import os
+
+sys.path.insert(0, os.path.dirname(__file__))
+
+from utils.report_generator import generate_sar_report, generate_dynamic_reasons, generate_recommendation, build_sar_pdf
+from engine.care_model import analyze_context, multi_signal_decision, infer_intent, classify_typology
+from audit.audit_log import log_decision, log_human_edit, log_approval, get_case_trail
+
+FEATURES = [
+    "amount", "foreign_txn", "crypto_ratio", "salary", "txn_freq",
+    "salary_vs_amount", "foreign_ratio", "high_amount_flag", "crypto_flag",
+    "velocity_score", "layering_score", "round_amount", "smurfing_score",
+    "offshore_score", "behavior_deviation", "is_night", "night_ratio",
+    "is_weekend", "burst_score", "same_amount_ratio", "new_country_flag",
+    "rolling_24h_amount", "velocity_amount_ratio", "unique_hours", "time_diversity",
+    "time_ts", "user_avg_amount", "historical_max", "beyond_historical",
+    "occupation_Business", "occupation_Employee", "occupation_Freelancer",
+    "channel_Card", "channel_Crypto", "channel_UPI", "channel_Wire",
+    "country_India", "country_Singapore", "country_UAE", "country_UK", "country_USA",
+    "counterparty_Family", "counterparty_Hospital", "counterparty_Merchant",
+    "counterparty_Shell", "counterparty_Unknown", "counterparty_Wallet",
+]
+
+@st.cache_resource
+def load_model():
+    model_path = os.path.join(os.path.dirname(__file__), "modeltrain", "fraud_model.pkl")
+    scaler_path = os.path.join(os.path.dirname(__file__), "modeltrain", "scaler.pkl")
+    return joblib.load(model_path), joblib.load(scaler_path)
+
+model, scaler = load_model()
 
 # ============================================================
 # PAGE CONFIG
@@ -58,265 +54,453 @@ st.set_page_config(
 )
 
 # ============================================================
-# CUSTOM CSS — Matches the React design system exactly
+# DYNAMIC CSS — Light + Dark mode
 # ============================================================
-CUSTOM_CSS = """
+
+def get_css(dark: bool) -> str:
+    if dark:
+        vars_block = """
+    --bg:        #0F1117;
+    --card-bg:   #1A1F2E;
+    --card-bg2:  #1F2537;
+    --border:    #2A3040;
+    --border2:   #323A50;
+    --text:      #E8EDF5;
+    --muted:     #7A8899;
+    --navy:      #0D1421;
+    --accent:    #3B9EFF;
+    --secondary: #2DD4BF;
+    --premium:   #D4B97A;
+    --risk-high: #F87171;
+    --risk-med:  #FBB040;
+    --risk-low:  #4ADE80;
+    --shadow:    rgba(0,0,0,0.4);
+    --hover:     rgba(255,255,255,0.03);
+    --glow-accent: rgba(59,158,255,0.15);
+    --sidebar-bg: linear-gradient(180deg, #0D1421 0%, #111827 100%);
+    --sidebar-text: #C8D3E0;
+    --card-shadow: 0 4px 24px rgba(0,0,0,0.3);
+    --radius: 14px;
+"""
+        body_bg = "#0F1117"
+        h_color = "#E8EDF5"
+    else:
+        vars_block = """
+    --bg:        #F4F6FA;
+    --card-bg:   #FFFFFF;
+    --card-bg2:  #F9FAFB;
+    --border:    #E2E8F0;
+    --border2:   #CBD5E1;
+    --text:      #0F172A;
+    --muted:     #64748B;
+    --navy:      #0A2540;
+    --accent:    #2563EB;
+    --secondary: #0D9488;
+    --premium:   #B8973E;
+    --risk-high: #DC2626;
+    --risk-med:  #D97706;
+    --risk-low:  #16A34A;
+    --shadow:    rgba(0,0,0,0.06);
+    --hover:     rgba(0,0,0,0.02);
+    --glow-accent: rgba(37,99,235,0.08);
+    --sidebar-bg: linear-gradient(180deg, #0A2540 0%, #0F3460 100%);
+    --sidebar-text: #CBD5E1;
+    --card-shadow: 0 2px 12px rgba(0,0,0,0.06);
+    --radius: 14px;
+"""
+        body_bg = "#F4F6FA"
+        h_color = "#0A2540"
+
+    return f"""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Sora:wght@400;600;700;800&display=swap');
 
-/* === Root Variables === */
-:root {
-    --navy: #0A2540;
-    --accent: #2E90FA;
-    --secondary: #14B8A6;
-    --premium: #BFA36F;
-    --bg: #F7F5F2;
-    --card-bg: #FFFFFF;
-    --border: #E8E4DF;
-    --muted: #6B7A8D;
-    --risk-high: #EF4444;
-    --risk-medium: #F59E0B;
-    --risk-low: #22C55E;
-    --text: #0A2540;
-    --radius: 12px;
-}
+:root {{ {vars_block} }}
 
-/* === Global === */
-html, body, [data-testid="stAppViewContainer"] {
-    background-color: var(--bg) !important;
+/* ── Global ── */
+html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{
+    background-color: {body_bg} !important;
     font-family: 'Inter', sans-serif !important;
     color: var(--text) !important;
-}
+}}
+[data-testid="stHeader"] {{ background: transparent !important; }}
+[data-testid="stMainBlockContainer"] {{ padding-top: 2rem !important; }}
 
-[data-testid="stHeader"] {
-    background-color: transparent !important;
-}
-
-/* === Sidebar === */
-[data-testid="stSidebar"] {
-    background-color: var(--navy) !important;
-}
-[data-testid="stSidebar"] * {
-    color: #E8E4DF !important;
+/* ── Sidebar ── */
+[data-testid="stSidebar"] {{
+    background: var(--sidebar-bg) !important;
+    border-right: 1px solid var(--border) !important;
+}}
+[data-testid="stSidebar"] * {{
+    color: var(--sidebar-text) !important;
     font-family: 'Inter', sans-serif !important;
-}
-[data-testid="stSidebar"] .stRadio label {
-    padding: 8px 16px !important;
-    border-radius: 8px !important;
-    transition: background-color 0.2s !important;
-    cursor: pointer !important;
-}
-[data-testid="stSidebar"] .stRadio label:hover {
-    background-color: rgba(46, 144, 250, 0.15) !important;
-}
-[data-testid="stSidebar"] .stRadio [data-checked="true"] label,
-[data-testid="stSidebar"] input[type="radio"]:checked + label {
-    background-color: rgba(46, 144, 250, 0.2) !important;
-    color: var(--premium) !important;
-    font-weight: 600 !important;
-}
-[data-testid="stSidebar"] hr {
-    border-color: rgba(255,255,255,0.1) !important;
-}
+}}
+[data-testid="stSidebar"] hr {{
+    border-color: rgba(255,255,255,0.08) !important;
+    margin: 10px 0 !important;
+}}
+[data-testid="stSidebar"] .stButton > button {{
+    background: transparent !important;
+    border: 1px solid rgba(255,255,255,0.08) !important;
+    color: var(--sidebar-text) !important;
+    text-align: left !important;
+    justify-content: flex-start !important;
+    transition: all 0.18s ease !important;
+    border-radius: 10px !important;
+    padding: 9px 14px !important;
+    font-size: 0.875rem !important;
+    font-weight: 500 !important;
+    letter-spacing: 0.01em !important;
+    width: 100% !important;
+    margin-bottom: 4px !important;
+}}
+[data-testid="stSidebar"] .stButton > button:hover {{
+    background: rgba(59,158,255,0.12) !important;
+    border-color: rgba(59,158,255,0.3) !important;
+    color: #fff !important;
+    transform: translateX(3px) !important;
+}}
+[data-testid="stSidebar"] .stButton > button[kind="primary"] {{
+    background: rgba(59,158,255,0.18) !important;
+    border-color: rgba(59,158,255,0.4) !important;
+    color: #fff !important;
+}}
 
-/* === Headings === */
-h1, h2, h3 {
-    font-family: 'Playfair Display', serif !important;
-    color: var(--navy) !important;
-}
-h1 { font-size: 2.2rem !important; font-weight: 700 !important; }
-h2 { font-size: 1.5rem !important; font-weight: 600 !important; }
-h3 { font-size: 1.15rem !important; font-weight: 600 !important; }
+/* ── Headings ── */
+h1, h2, h3 {{
+    font-family: 'Sora', sans-serif !important;
+    color: {h_color} !important;
+    letter-spacing: -0.02em !important;
+}}
+h1 {{ font-size: 2rem !important; font-weight: 800 !important; }}
+h2 {{ font-size: 1.4rem !important; font-weight: 700 !important; }}
+h3 {{ font-size: 1.1rem !important; font-weight: 600 !important; }}
 
-/* === Card styling === */
-.card {
+/* ── Cards ── */
+.card {{
     background: var(--card-bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 24px;
-    margin-bottom: 16px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
-}
-.card-header {
-    font-family: 'Playfair Display', serif;
-    font-size: 1.1rem;
-    font-weight: 600;
-    color: var(--navy);
-    margin-bottom: 16px;
+    padding: 22px 24px;
+    margin-bottom: 14px;
+    box-shadow: var(--card-shadow);
+    transition: box-shadow 0.2s, transform 0.2s;
+}}
+.card:hover {{ box-shadow: 0 6px 28px var(--shadow); }}
+.card-header {{
+    font-family: 'Sora', sans-serif;
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 14px;
     display: flex;
     align-items: center;
     gap: 8px;
-}
+    letter-spacing: -0.01em;
+}}
 
-/* === Metric cards === */
-.metric-card {
+/* ── Metric cards ── */
+.metric-card {{
     background: var(--card-bg);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    padding: 20px 24px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.04);
-}
-.metric-value {
-    font-family: 'Playfair Display', serif;
+    padding: 18px 22px;
+    box-shadow: var(--card-shadow);
+    transition: all 0.2s;
+    position: relative;
+    overflow: hidden;
+}}
+.metric-card::after {{
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--accent), var(--secondary));
+    opacity: 0;
+    transition: opacity 0.2s;
+}}
+.metric-card:hover::after {{ opacity: 1; }}
+.metric-value {{
+    font-family: 'Sora', sans-serif;
     font-size: 2rem;
-    font-weight: 700;
-    color: var(--navy);
-}
-.metric-label {
-    font-size: 0.85rem;
-    color: var(--muted);
-    margin-bottom: 4px;
-}
-
-/* === Badges === */
-.badge {
-    display: inline-block;
-    padding: 2px 10px;
-    border-radius: 999px;
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.1;
+}}
+.metric-label {{
     font-size: 0.75rem;
+    color: var(--muted);
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
     font-weight: 600;
-    text-transform: capitalize;
+}}
+.metric-delta {{
+    font-size: 0.75rem;
+    margin-top: 4px;
+}}
+
+/* ── Risk border accents ── */
+.risk-border-high   {{ border-left: 3px solid var(--risk-high) !important; }}
+.risk-border-medium {{ border-left: 3px solid var(--risk-med)  !important; }}
+.risk-border-low    {{ border-left: 3px solid var(--risk-low)  !important; }}
+.risk-border-accent {{ border-left: 3px solid var(--accent)    !important; }}
+
+/* ── Badges ── */
+.badge {{
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 11px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
     border: 1px solid transparent;
-}
-.badge-high, .badge-critical { background: rgba(239,68,68,0.1); color: var(--risk-high); border-color: rgba(239,68,68,0.2); }
-.badge-medium { background: rgba(245,158,11,0.1); color: var(--risk-medium); border-color: rgba(245,158,11,0.2); }
-.badge-low { background: rgba(34,197,94,0.1); color: var(--risk-low); border-color: rgba(34,197,94,0.2); }
-.badge-status { background: rgba(46,144,250,0.1); color: var(--accent); border-color: rgba(46,144,250,0.2); }
-.badge-tag { background: rgba(20,184,166,0.1); color: var(--secondary); border-color: rgba(20,184,166,0.2); }
+}}
+.badge-high, .badge-critical {{
+    background: rgba(220,38,38,0.12);
+    color: var(--risk-high);
+    border-color: rgba(220,38,38,0.25);
+}}
+.badge-medium {{
+    background: rgba(217,119,6,0.12);
+    color: var(--risk-med);
+    border-color: rgba(217,119,6,0.25);
+}}
+.badge-low {{
+    background: rgba(22,163,74,0.12);
+    color: var(--risk-low);
+    border-color: rgba(22,163,74,0.25);
+}}
+.badge-status {{
+    background: var(--glow-accent);
+    color: var(--accent);
+    border-color: rgba(59,158,255,0.25);
+}}
+.badge-tag {{
+    background: rgba(13,148,136,0.1);
+    color: var(--secondary);
+    border-color: rgba(13,148,136,0.2);
+}}
 
-/* === Risk border cards === */
-.risk-border-high { border-left: 4px solid var(--risk-high) !important; }
-.risk-border-medium { border-left: 4px solid var(--risk-medium) !important; }
-.risk-border-low { border-left: 4px solid var(--risk-low) !important; }
-.risk-border-accent { border-left: 4px solid var(--accent) !important; }
-
-/* === Table styling === */
-.styled-table {
+/* ── Tables ── */
+.styled-table {{
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.875rem;
-}
-.styled-table th {
+    font-size: 0.85rem;
+}}
+.styled-table th {{
     text-align: left;
-    padding: 12px 16px;
-    border-bottom: 2px solid var(--border);
+    padding: 11px 16px;
+    background: var(--card-bg2);
+    border-bottom: 1px solid var(--border);
     color: var(--muted);
-    font-weight: 600;
-    font-size: 0.8rem;
+    font-weight: 700;
+    font-size: 0.72rem;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
-}
-.styled-table td {
-    padding: 12px 16px;
+    letter-spacing: 0.07em;
+}}
+.styled-table td {{
+    padding: 11px 16px;
     border-bottom: 1px solid var(--border);
     color: var(--text);
-}
-.styled-table tr:hover td {
-    background-color: rgba(0,0,0,0.015);
-}
-.styled-table .flag-cell {
-    background: rgba(239,68,68,0.05);
+}}
+.styled-table tr:hover td {{
+    background: var(--hover);
+}}
+.flag-cell {{
+    background: rgba(220,38,38,0.08);
     color: var(--risk-high);
-    font-size: 0.75rem;
+    font-size: 0.72rem;
     border-radius: 6px;
-    padding: 2px 8px;
-}
-.styled-table .link-cell {
-    color: var(--accent);
-    font-weight: 500;
-    cursor: pointer;
-}
+    padding: 3px 8px;
+    font-weight: 600;
+}}
+.link-cell {{ color: var(--accent); font-weight: 600; cursor: pointer; }}
 
-/* === Timeline === */
-.timeline-line {
-    position: relative;
-    padding-left: 32px;
-    margin-left: 12px;
-    border-left: 2px solid var(--border);
-}
-.timeline-entry {
-    position: relative;
-    padding-bottom: 20px;
-}
-.timeline-dot {
-    position: absolute;
-    left: -39px;
-    top: 4px;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    border: 2px solid;
-}
-.timeline-dot-ai { border-color: var(--accent); background: rgba(46,144,250,0.2); }
-.timeline-dot-human { border-color: var(--premium); background: rgba(191,163,111,0.2); }
+/* ── Insight cards ── */
+.insight-high    {{ background: rgba(220,38,38,0.06);  border: 1px solid rgba(220,38,38,0.15);  border-radius: var(--radius); padding: 14px; margin-bottom: 10px; border-left: 3px solid var(--risk-high) !important; }}
+.insight-medium  {{ background: rgba(217,119,6,0.06);  border: 1px solid rgba(217,119,6,0.15);  border-radius: var(--radius); padding: 14px; margin-bottom: 10px; border-left: 3px solid var(--risk-med) !important; }}
+.insight-accent  {{ background: var(--glow-accent);     border: 1px solid rgba(59,158,255,0.15); border-radius: var(--radius); padding: 14px; margin-bottom: 10px; border-left: 3px solid var(--accent) !important; }}
+.insight-premium {{ background: rgba(184,151,62,0.06); border: 1px solid rgba(184,151,62,0.15); border-radius: var(--radius); padding: 14px; border-left: 3px solid var(--premium) !important; }}
 
-/* === Confidence bar === */
-.conf-bar-track {
-    height: 6px;
+/* ── Confidence bars ── */
+.conf-bar-track {{
+    height: 5px;
     background: var(--border);
     border-radius: 99px;
     overflow: hidden;
-    margin-top: 6px;
-}
-.conf-bar-fill {
+    margin-top: 7px;
+}}
+.conf-bar-fill {{
     height: 100%;
     border-radius: 99px;
-    background: var(--accent);
-}
+    background: linear-gradient(90deg, var(--accent), var(--secondary));
+    transition: width 0.6s ease;
+}}
 
-/* === Insight cards === */
-.insight-high { background: rgba(239,68,68,0.05); border: 1px solid rgba(239,68,68,0.1); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
-.insight-medium { background: rgba(245,158,11,0.05); border: 1px solid rgba(245,158,11,0.1); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
-.insight-accent { background: rgba(46,144,250,0.05); border: 1px solid rgba(46,144,250,0.1); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
-.insight-premium { background: rgba(191,163,111,0.05); border: 1px solid rgba(191,163,111,0.1); border-radius: var(--radius); padding: 16px; }
+/* ── Timeline ── */
+.timeline-line {{
+    position: relative;
+    padding-left: 28px;
+    margin-left: 10px;
+    border-left: 2px solid var(--border);
+}}
+.timeline-entry {{ position: relative; padding-bottom: 18px; }}
+.timeline-dot {{
+    position: absolute;
+    left: -37px; top: 3px;
+    width: 13px; height: 13px;
+    border-radius: 50%;
+    border: 2px solid;
+}}
+.timeline-dot-ai    {{ border-color: var(--accent);  background: var(--glow-accent); }}
+.timeline-dot-human {{ border-color: var(--premium); background: rgba(184,151,62,0.15); }}
 
-/* === Sentence explainability === */
-.sentence-btn {
-    width: 100%;
-    text-align: left;
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--card-bg);
-    cursor: pointer;
-    margin-bottom: 8px;
-    transition: all 0.2s;
-}
-.sentence-btn:hover { background: rgba(0,0,0,0.015); }
-.sentence-btn.active { border-color: var(--accent); background: rgba(46,144,250,0.05); box-shadow: 0 2px 8px rgba(46,144,250,0.1); }
-.sentence-source-panel {
-    margin-left: 24px;
-    padding: 16px;
-    background: rgba(0,0,0,0.02);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    margin-bottom: 12px;
-}
+/* ── Diff ── */
+.diff-ai    {{ background: rgba(220,38,38,0.05);  border: 1px solid rgba(220,38,38,0.2);  border-radius: var(--radius); padding: 14px; }}
+.diff-human {{ background: rgba(22,163,74,0.05);  border: 1px solid rgba(22,163,74,0.2);  border-radius: var(--radius); padding: 14px; }}
 
-/* === Diff view === */
-.diff-ai { background: rgba(239,68,68,0.05); border: 1px solid rgba(239,68,68,0.2); border-radius: var(--radius); padding: 16px; }
-.diff-human { background: rgba(34,197,94,0.05); border: 1px solid rgba(34,197,94,0.2); border-radius: var(--radius); padding: 16px; }
-
-/* === Buttons === */
-.stButton > button {
-    border-radius: 8px !important;
+/* ── Buttons ── */
+.stButton > button {{
+    border-radius: 10px !important;
     font-family: 'Inter', sans-serif !important;
-    font-weight: 500 !important;
-    padding: 8px 20px !important;
-    transition: all 0.2s !important;
-}
+    font-weight: 600 !important;
+    font-size: 0.875rem !important;
+    padding: 9px 20px !important;
+    transition: all 0.18s ease !important;
+    letter-spacing: 0.01em !important;
+}}
+.stButton > button[kind="primary"] {{
+    background: linear-gradient(135deg, var(--accent), #6366F1) !important;
+    border: none !important;
+    color: #fff !important;
+    box-shadow: 0 4px 14px rgba(59,158,255,0.3) !important;
+}}
+.stButton > button[kind="primary"]:hover {{
+    transform: translateY(-1px) !important;
+    box-shadow: 0 6px 20px rgba(59,158,255,0.4) !important;
+}}
+.stButton > button[kind="secondary"] {{
+    background: var(--card-bg) !important;
+    border: 1px solid var(--border) !important;
+    color: var(--text) !important;
+}}
+.stButton > button[kind="secondary"]:hover {{
+    background: var(--hover) !important;
+    border-color: var(--accent) !important;
+}}
 
-/* === Misc === */
-.subtitle { color: var(--muted); font-size: 0.95rem; margin-top: -8px; margin-bottom: 32px; }
-.section-gap { margin-bottom: 32px; }
+/* ── Download button ── */
+.stDownloadButton > button {{
+    background: linear-gradient(135deg, #16A34A, #0D9488) !important;
+    border: none !important;
+    color: #fff !important;
+    border-radius: 10px !important;
+    font-weight: 600 !important;
+    box-shadow: 0 4px 14px rgba(22,163,74,0.3) !important;
+    transition: all 0.18s ease !important;
+}}
+.stDownloadButton > button:hover {{
+    transform: translateY(-1px) !important;
+    box-shadow: 0 6px 20px rgba(22,163,74,0.4) !important;
+}}
 
-/* Hide default streamlit branding */
-#MainMenu { visibility: hidden; }
-footer { visibility: hidden; }
+/* ── Inputs ── */
+.stTextInput input, .stNumberInput input, .stTextArea textarea, .stSelectbox div[data-baseweb="select"] {{
+    background: var(--card-bg) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 9px !important;
+    color: var(--text) !important;
+    font-family: 'Inter', sans-serif !important;
+    transition: border-color 0.15s !important;
+}}
+.stTextInput input:focus, .stNumberInput input:focus, .stTextArea textarea:focus {{
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 3px var(--glow-accent) !important;
+}}
+label, .stSelectbox label, .stNumberInput label, .stSlider label,
+.stCheckbox label, .stTextInput label, .stTextArea label {{
+    color: var(--text) !important;
+    font-size: 0.825rem !important;
+    font-weight: 600 !important;
+}}
+
+/* ── Sliders ── */
+.stSlider [data-baseweb="slider"] div[role="slider"] {{
+    background: var(--accent) !important;
+    border-color: var(--accent) !important;
+}}
+
+/* ── Expander ── */
+.streamlit-expanderHeader {{
+    background: var(--card-bg2) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 10px !important;
+    color: var(--text) !important;
+    font-weight: 600 !important;
+    font-size: 0.875rem !important;
+}}
+.streamlit-expanderContent {{
+    background: var(--card-bg) !important;
+    border: 1px solid var(--border) !important;
+    border-top: none !important;
+    border-radius: 0 0 10px 10px !important;
+}}
+
+/* ── Tabs ── */
+.stTabs [data-baseweb="tab-list"] {{
+    background: var(--card-bg2) !important;
+    border-radius: 10px !important;
+    padding: 4px !important;
+    gap: 4px !important;
+    border: 1px solid var(--border) !important;
+}}
+.stTabs [data-baseweb="tab"] {{
+    border-radius: 8px !important;
+    color: var(--muted) !important;
+    font-weight: 600 !important;
+    font-size: 0.85rem !important;
+    padding: 7px 16px !important;
+    background: transparent !important;
+}}
+.stTabs [aria-selected="true"] {{
+    background: var(--accent) !important;
+    color: #fff !important;
+}}
+
+/* ── Misc ── */
+.subtitle {{
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin-top: -6px;
+    margin-bottom: 28px;
+    line-height: 1.5;
+}}
+.section-gap {{ margin-bottom: 28px; }}
+.stSpinner > div {{ border-top-color: var(--accent) !important; }}
+[data-testid="stAlert"] {{
+    border-radius: 10px !important;
+    border: 1px solid var(--border) !important;
+}}
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar {{ width: 6px; height: 6px; }}
+::-webkit-scrollbar-track {{ background: transparent; }}
+::-webkit-scrollbar-thumb {{ background: var(--border2); border-radius: 99px; }}
+::-webkit-scrollbar-thumb:hover {{ background: var(--muted); }}
+
+/* ── Hide Streamlit chrome ── */
+#MainMenu, footer, [data-testid="stToolbar"] {{ visibility: hidden; }}
 </style>
 """
 
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+# ── Dark mode state ───────────────────────────────────────────
+if "dark_mode" not in st.session_state:
+    st.session_state.dark_mode = False
+
+st.markdown(get_css(st.session_state.dark_mode), unsafe_allow_html=True)
 
 # ============================================================
 # MOCK DATA
@@ -493,43 +677,569 @@ def status_badge(status):
 
 
 # ============================================================
-# PLACEHOLDER BACKEND FUNCTIONS
+# BACKEND FUNCTIONS (wired to real engine)
 # ============================================================
 
-def generate_sar_narrative(data: dict) -> dict:
-    """
-    Placeholder for LLM-based SAR narrative generation.
-    Replace with actual LLM call (OpenAI, Anthropic, local model, etc.)
-    """
-    time.sleep(2)  # Simulate AI processing
-    return REPORTS[0]["narrative"]
 def calculate_risk_score(data: dict) -> float:
     try:
-        values = [data.get(f, 0) for f in features]
+        values = [data.get(f, 0) for f in FEATURES]
         X = np.array(values).reshape(1, -1)
-
         X_scaled = scaler.transform(X)
         prob = model.predict_proba(X_scaled)[0][1]
-
         return float(round(prob * 100, 2))
-
     except Exception as e:
         st.error(f"Model Error: {e}")
         return 0.0
 
-def save_case_to_db(data: dict) -> bool:
-    """
-    Placeholder for PyMongo database save.
-    Replace with actual MongoDB operations.
-    """
-    return True
+def run_full_analysis(data: dict) -> dict:
+    """Runs ML model + context engine + typology on a transaction row."""
+    try:
+        values = [data.get(f, 0) for f in FEATURES]
+        X = np.array(values).reshape(1, -1)
+        X_scaled = scaler.transform(X)
+        prob = float(model.predict_proba(X_scaled)[0][1])
+    except Exception as e:
+        st.error(f"Model Error: {e}")
+        return {}
 
-def get_audit_logs(case_id: str) -> list:
+    decision, signals = multi_signal_decision(prob, data)
+    context_score, context_reasons = analyze_context(data)
+    intent = infer_intent(data, prob)
+    typology = classify_typology(data)
+    reasons = generate_dynamic_reasons(data, prob)
+
+    # Feature importance — top-10 contributors for this prediction
+    try:
+        importances = model.feature_importances_
+        fi_pairs = sorted(zip(FEATURES, importances), key=lambda x: x[1], reverse=True)
+        top_features = [
+            {"feature": f, "importance": round(float(imp), 4), "value": round(float(data.get(f, 0)), 4)}
+            for f, imp in fi_pairs[:10]
+        ]
+    except Exception:
+        top_features = []
+
+    return {
+        "prob": prob,
+        "risk_score": round(prob * 100, 2),
+        "decision": decision,
+        "signals": signals,
+        "context_score": context_score,
+        "context_reasons": context_reasons,
+        "intent": intent,
+        "typology": typology,
+        "reasons": reasons,
+        "top_features": top_features,
+        "sar_text": generate_sar_report(data, prob),
+    }
+
+def generate_sar_narrative(data: dict, prob: float) -> dict:
+    """Builds the 5-section narrative dict from real model output."""
+    reasons = generate_dynamic_reasons(data, prob)
+    recommendations = generate_recommendation()
+
+    decision = "AUTO_SAR" if prob >= 0.85 else ("HUMAN_REVIEW" if prob >= 0.60 else "SAFE")
+    intent   = infer_intent(data, prob)
+    typology = classify_typology(data)
+
+    amt            = data.get("amount_ngn", data.get("amount", 0))
+    risk_pct       = round(prob * 100, 1)
+    vel            = data.get("velocity_score", 0)
+    txn_freq       = data.get("txn_freq", 0)
+    foreign_txn    = data.get("foreign_txn", 0)
+    layer          = round(data.get("layering_score", 0), 3)
+    smurf          = round(data.get("smurfing_score", 0), 3)
+    offshore       = round(data.get("offshore_score", 0), 3)
+    burst          = round(data.get("burst_score", 0), 3)
+    dev            = round(data.get("behavior_deviation", 0), 2)
+    net_risk       = round(data.get("network_risk", 0), 1)
+    cpty_risk      = data.get("counterparty_risk", 0)
+    sal_ratio      = round(data.get("salary_vs_amount", 0), 2)
+    persona_risk   = round(data.get("persona_fraud_risk", 0), 2)
+    loc_risk       = round(data.get("location_fraud_risk", 0), 2)
+    is_night       = bool(data.get("is_night", data.get("is_night_txn", 0)))
+    is_weekend     = bool(data.get("is_weekend", 0))
+    crypto         = bool(data.get("crypto_flag", 0))
+    emergency      = bool(data.get("emergency_pattern", 0))
+    repeat_spike   = bool(data.get("repeat_spike_pattern", 0))
+
+    # Derive readable counterparty category from one-hot fields
+    cpty_label = "Unknown"
+    for cat in ["Shell", "Wallet", "Unknown", "Merchant", "Family", "Hospital"]:
+        if data.get(f"counterparty_{cat}", 0) == 1:
+            cpty_label = cat
+            break
+
+    # Derive readable channel / occupation from one-hot fields
+    channel_label = "Unknown"
+    for ch in ["ATM", "Branch", "Mobile", "Online", "POS"]:
+        if data.get(f"channel_{ch}", 0) == 1:
+            channel_label = ch
+            break
+
+    occ_label = "Unknown"
+    for occ in ["Business", "Employee", "Politician", "Retiree", "Student", "Unemployed"]:
+        if data.get(f"occupation_{occ}", 0) == 1:
+            occ_label = occ
+            break
+
+    country_label = "Domestic"
+    for c in ["NG", "US", "GB", "CN", "AE", "Other"]:
+        if data.get(f"country_{c}", 0) == 1:
+            country_label = c
+            break
+
+    timing_note = []
+    if is_night:
+        timing_note.append("outside regular business hours (night-time transaction)")
+    if is_weekend:
+        timing_note.append("on a weekend")
+    timing_str = " and ".join(timing_note) if timing_note else "during standard business hours"
+
+    rec_lines = "\n".join(f"  {i+1}. {r}" for i, r in enumerate(recommendations))
+
+    # ── Section 1: Introduction ──────────────────────────────
+    intro = (
+        f"This Suspicious Activity Report (SAR) has been prepared by the SentinelAI AML Compliance "
+        f"Platform following a fully automated multi-signal risk assessment conducted on "
+        f"{datetime.now().strftime('%B %d, %Y')}. The assessment was triggered by a transaction "
+        f"originating from a customer classified under the '{occ_label}' occupational segment, "
+        f"executed via the '{channel_label}' channel, involving a counterparty entity categorised "
+        f"as '{cpty_label}'.\n\n"
+        f"The SentinelAI machine-learning engine assigned a fraud probability score of {risk_pct}%, "
+        f"which exceeds the institution's established alert threshold. This score was derived from a "
+        f"gradient-boosted (XGBoost) model trained on historical labelled transaction data encompassing "
+        f"47 behavioural, network, and contextual features. The resulting risk classification is: "
+        f"{'AUTO SAR — automatic filing is recommended' if decision == 'AUTO_SAR' else 'HUMAN REVIEW — analyst review is mandatory before filing' if decision == 'HUMAN_REVIEW' else 'LOW RISK — no immediate action required'}.\n\n"
+        f"The primary fraud typology identified is '{typology}', and the inferred actor intent is "
+        f"'{intent}'. This report documents all material findings and provides a structured audit trail "
+        f"for regulatory review in accordance with applicable AML/CFT obligations."
+    )
+
+    # ── Section 2: Customer Profile ──────────────────────────
+    cust = (
+        f"The subject customer is profiled as a '{occ_label}' with transactions conducted predominantly "
+        f"through the '{channel_label}' channel. The customer's transaction in focus was directed to a "
+        f"counterparty entity of category '{cpty_label}' (country/region: {country_label}), which "
+        f"carries an assigned counterparty risk score of {cpty_risk}. Counterparty categories such as "
+        f"'Shell' and 'Unknown' are associated with elevated anonymity and obfuscation risk under "
+        f"institutional typology guidelines.\n\n"
+        f"The customer's persona-based fraud risk index is {persona_risk:.2f} (scale 0–1), and the "
+        f"geographic location risk index is {loc_risk:.2f}. The salary-to-transaction amount ratio "
+        f"is recorded at {sal_ratio:.2f}x, "
+        f"{'indicating that the transaction amount significantly exceeds expected income-proportionate spending — a primary red flag for salary-disproportionate laundering schemes' if sal_ratio > 3 else 'which is within a moderate range relative to expected income levels'}.\n\n"
+        f"The inferred actor intent for this subject is '{intent}'. "
+        + (
+            "A 'Primary Orchestrator' classification indicates the subject may be directing a broader "
+            "network of financial activity, coordinating fund flows across multiple accounts or entities."
+            if intent == "Primary Orchestrator" else
+            "A 'Money Mule' classification suggests the subject may be knowingly or unknowingly "
+            "receiving and forwarding illicit funds on behalf of a third party."
+            if intent == "Money Mule" else
+            "An 'Active Fraudster' classification indicates directly suspicious individual behaviour "
+            "consistent with known fraud patterns in the training dataset."
+            if intent == "Active Fraudster" else
+            "A 'Victim' classification suggests the subject may be the target of authorised push payment "
+            "(APP) fraud or social engineering, warranting protective intervention."
+            if intent == "Victim" else
+            "A 'Negligent' classification suggests the customer may have inadvertently participated in "
+            "suspicious activity without direct criminal intent, though regulatory reporting obligations still apply."
+        )
+    )
+
+    # ── Section 3: Transaction Analysis ─────────────────────
+    txn = (
+        f"The transaction under review involved an amount of NGN {amt:,.2f}, executed {timing_str}. "
+        f"Transactions conducted outside business hours or on weekends are statistically associated "
+        f"with a higher incidence of fraud and reduced oversight in manual controls.\n\n"
+        f"Transaction velocity analysis reveals a velocity score of {vel}, with {txn_freq} transactions "
+        f"recorded in the preceding 30-day window. "
+        + (f"This volume exceeds the institution's velocity threshold of 30 transactions per month, "
+           f"suggesting rapid or structured fund movement. " if txn_freq > 30 else
+           f"Transaction frequency is within acceptable monthly parameters. ")
+        +
+        f"The behavioural deviation index is {dev:.2f}x, representing the extent to which current "
+        f"spending deviates from the customer's established historical baseline. "
+        + (f"A deviation above 1.5x is considered anomalous and indicative of account takeover, "
+           f"external coercion, or deliberate obfuscation. " if dev > 1.5 else "")
+        +
+        f"\n\nPattern-based scoring has produced the following risk indicators: "
+        f"Layering Score {layer} (threshold: 0.5), Smurfing/Structuring Score {smurf} "
+        f"(threshold: 0.5), Offshore Routing Score {offshore} (threshold: 0.5), and "
+        f"Burst Activity Score {burst} (threshold: 0.5). "
+        + (f"Elevated layering scores suggest funds may have been routed through intermediate accounts "
+           f"to obscure their origin. " if layer > 0.5 else "")
+        + (f"Smurfing scores above 0.5 indicate a pattern of splitting transactions below reporting "
+           f"thresholds to avoid regulatory detection. " if smurf > 0.5 else "")
+        + (f"Offshore routing was detected, suggesting funds may be transiting through jurisdictions "
+           f"with weaker AML controls. " if offshore > 0.5 else "")
+        +
+        f"\n\nThe subject has recorded {foreign_txn} cross-border or foreign transactions. "
+        + (f"This volume is consistent with Cross-Border Laundering typologies under FATF guidance. "
+           if foreign_txn > 15 else "")
+        + (f"Cryptocurrency involvement has been flagged, introducing heightened anonymity and "
+           f"traceability risk. " if crypto else "")
+        + (f"A repeat spike pattern has been identified, indicating recurrent bursts of high-value "
+           f"activity that may be deliberately timed. " if repeat_spike else "")
+        + (f"An emergency transaction pattern was detected; while this may reflect legitimate urgent "
+           f"need, it can also be exploited in social engineering fraud scenarios. " if emergency else "")
+    )
+
+    # ── Section 4: Suspicious Indicators ────────────────────
+    indicators = (
+        f"The following risk indicators were identified during the automated assessment. Each indicator "
+        f"has been evaluated against the institution's rule-based thresholds and the model's feature "
+        f"importance rankings:\n\n"
+    )
+    indicator_details = {
+        "Transaction amount significantly higher than customer's usual pattern":
+            f"The transaction amount of NGN {amt:,.0f} is {sal_ratio:.1f}x the customer's estimated salary/income baseline, which is a primary AML red flag.",
+        "High transaction velocity indicating rapid fund movement":
+            f"Velocity score of {vel} reflects rapid successive transactions, consistent with layering or structuring schemes.",
+        "Layering pattern detected — funds moved through multiple accounts":
+            f"Layering score of {layer:.3f} exceeds the 0.5 threshold, suggesting multi-hop fund movement designed to obscure the audit trail.",
+        "Spending behavior deviates from historical customer profile":
+            f"Behavioral deviation of {dev:.2f}x is above the 1.5x anomaly threshold, indicating a significant departure from established customer patterns.",
+        "Multiple transactions observed within a short time window":
+            f"{txn_freq} transactions within 30 days exceeds the velocity limit of 30, consistent with burst or smurfing activity.",
+        "Transaction occurred during unusual hours":
+            f"The transaction was initiated {timing_str}, outside of normal monitored periods, reducing real-time oversight.",
+        "Crypto involvement detected — high anonymity risk":
+            f"Cryptocurrency was involved in or adjacent to this transaction, introducing pseudonymous routing risk.",
+        "Smurfing/structuring pattern — amounts split to avoid thresholds":
+            f"Smurfing score of {smurf:.3f} suggests deliberate structuring of transaction amounts below regulatory reporting thresholds.",
+        "Offshore transaction routing detected":
+            f"Offshore score of {offshore:.3f} indicates routing through foreign or low-regulation jurisdictions.",
+        "Burst transaction pattern — sudden spike in activity":
+            f"Burst score of {burst:.3f} reflects a sudden spike in transaction activity inconsistent with the customer's profile.",
+        "Extremely high fraud probability score":
+            f"The model-assigned fraud probability of {risk_pct}% is in the highest risk tier, indicating strong multi-feature alignment with known fraud patterns.",
+        "Multiple moderate risk indicators detected":
+            f"No single dominant indicator was found, but the combination of moderate scores across multiple dimensions elevates the overall risk profile.",
+    }
+    for r in reasons:
+        detail = indicator_details.get(r, "")
+        indicators += f"• {r}\n"
+        if detail:
+            indicators += f"  — {detail}\n"
+        indicators += "\n"
+
+    indicators += (
+        f"The network risk score of {net_risk} "
+        + (f"exceeds the 200-point threshold for coordinated mule network activity, suggesting "
+           f"this account may be part of a broader organised financial crime network." if net_risk > 200 else
+           f"is within acceptable network risk parameters, though the account should continue to be monitored.")
+    )
+
+    # ── Section 5: Conclusion ─────────────────────────────────
+    conc = (
+        f"On the basis of the multi-signal assessment conducted by the SentinelAI AML platform, "
+        f"the subject transaction presents a fraud probability score of {risk_pct}% and has triggered "
+        f"a total of {len(reasons)} distinct risk indicators. The fraud typology is classified as "
+        f"'{typology}' and the inferred subject intent is '{intent}'.\n\n"
+        f"The system recommendation is: {decision.replace('_', ' ')}. "
+        + (
+            "An automatic SAR filing is warranted given the volume and severity of signals detected. "
+            "The combination of high probability, multiple threshold breaches, and network risk "
+            "indicators collectively satisfy the criteria for mandatory reporting under applicable "
+            "financial intelligence unit (FIU) guidelines."
+            if decision == "AUTO_SAR" else
+            "Human review is required before a filing decision is made. A qualified compliance "
+            "analyst should examine the flagged indicators, review the customer's account history, "
+            "and determine whether the evidence threshold for SAR filing has been met."
+            if decision == "HUMAN_REVIEW" else
+            "The transaction does not currently meet the threshold for mandatory SAR filing. "
+            "Continued monitoring of the account is recommended given the moderate risk signals observed."
+        )
+        + f"\n\nRecommended immediate actions:\n{rec_lines}\n\n"
+        f"This report should be reviewed by a senior compliance officer prior to submission. All "
+        f"supporting transaction data, model output, and audit logs are retained in the SentinelAI "
+        f"platform and are available for regulatory inspection upon request. Filing, if required, "
+        f"should be completed within the institution's mandated reporting window."
+    )
+
+    return {
+        "introduction":          intro,
+        "customerProfile":       cust,
+        "transactionAnalysis":   txn,
+        "suspiciousIndicators":  indicators,
+        "conclusion":            conc,
+    }
+
+def save_case_to_db(row: dict, result: dict) -> bool:
+    """Saves case to MongoDB Atlas with graceful fallback."""
+    try:
+        from pymongo import MongoClient
+        client = MongoClient(
+            "mongodb+srv://kritika:Urvashi08@cluster0.scgtkxp.mongodb.net/",
+            serverSelectionTimeoutMS=3000
+        )
+        db = client["aml_bank"]
+        collection = db["sar_cases"] if result.get("decision") == "AUTO_SAR" else db["human_cases"]
+        doc = {**row, **result, "stored_at": str(datetime.now())}
+        doc = {k: (float(v) if isinstance(v, (np.floating, np.integer)) else v) for k, v in doc.items()}
+        collection.insert_one(doc)
+        client.close()
+        return True
+    except Exception:
+        return False  # Silently fall back — CSV already saved
+
+def get_audit_logs() -> list:
+    """Reads real audit log entries from audit_logs.json."""
+    audit_path = os.path.join(os.path.dirname(__file__), "audit_logs.json")
+    try:
+        with open(audit_path, "r") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def _normalise_logs(logs: list) -> list:
+    """Backfill missing 'event' field on old-format entries."""
+    for e in logs:
+        if "event" not in e and "fraud_probability" in e:
+            e["event"] = "DECISION"
+    return logs
+
+
+def build_live_cases() -> list:
+    """Build Cases list from real DECISION events in audit_logs.json."""
+    logs = _normalise_logs(get_audit_logs())
+    cases = []
+    for entry in logs:
+        if entry.get("event") != "DECISION":
+            continue
+        risk_pct  = entry.get("risk_score_pct", 0)
+        risk_level = "high" if risk_pct >= 70 else ("medium" if risk_pct >= 40 else "low")
+        decision  = entry.get("decision", "")
+        status    = "escalated" if decision == "AUTO_SAR" else ("under_review" if decision == "HUMAN_REVIEW" else "closed")
+        snap      = entry.get("txn_snapshot", {})
+        amt       = float(snap.get("amount_ngn", snap.get("amount", 0)) or 0)
+        signals   = entry.get("signals_triggered", [])
+        typology  = signals[0]["signal"] if signals else (entry.get("reasons", ["General"])[0][:40] if entry.get("reasons") else "General")
+        summary   = " | ".join(entry.get("reasons", [])) or "Automated risk assessment."
+        cases.append({
+            "id":               entry["customer_id"],
+            "caseNumber":       entry["customer_id"],
+            "customerName":     entry["customer_id"],
+            "customerId":       entry["customer_id"],
+            "status":           status,
+            "riskLevel":        risk_level,
+            "assignedTo":       entry.get("analyst", "system"),
+            "createdAt":        entry.get("time", "")[:10],
+            "updatedAt":        entry.get("time", "")[:10],
+            "type":             typology,
+            "totalAmount":      amt,
+            "transactionCount": int(snap.get("txn_freq", 1) or 1),
+            "summary":          summary[:250],
+        })
+    return cases
+
+
+def build_live_alerts() -> list:
+    """Build Alerts list from DECISION events that triggered signals."""
+    logs = _normalise_logs(get_audit_logs())
+    alerts = []
+    for entry in logs:
+        if entry.get("event") != "DECISION":
+            continue
+        signals  = entry.get("signals_triggered", [])
+        if not signals:
+            continue
+        risk_pct = entry.get("risk_score_pct", 0)
+        severity = "critical" if risk_pct >= 80 else ("high" if risk_pct >= 60 else ("medium" if risk_pct >= 40 else "low"))
+        decision = entry.get("decision", "")
+        status   = "new" if decision == "AUTO_SAR" else ("acknowledged" if decision == "HUMAN_REVIEW" else "resolved")
+        for sig in signals:
+            alerts.append({
+                "id":          f"{entry['customer_id']}_{sig['signal'].replace(' ','_')}",
+                "caseId":      entry["customer_id"],
+                "severity":    severity,
+                "type":        sig["signal"],
+                "description": sig.get("detail", ""),
+                "createdAt":   entry.get("time", "")[:10],
+                "status":      status,
+                "tags":        [sig["signal"].lower().replace(" ", "-"), decision.lower().replace("_", "-")],
+            })
+    return alerts
+
+
+def build_live_reports() -> list:
     """
-    Placeholder for retrieving audit logs from database.
-    Replace with actual PyMongo query.
+    Build Reports list from audit log.
+    - Every DECISION event creates a report (draft / under_review).
+    - A corresponding APPROVAL event upgrades the status to 'filed'
+      and attaches the final narrative.
+    - Old entries without an 'event' key are treated as DECISION events
+      if they contain 'fraud_probability'.
     """
-    return AUDIT_TRACE["timeline"]
+    logs = _normalise_logs(get_audit_logs())
+
+    decisions  = [e for e in logs if e.get("event") == "DECISION"]
+    approvals  = {e["customer_id"]: e for e in logs if e.get("event") == "APPROVAL"}
+
+    seen    = set()
+    reports = []
+    for dec in decisions:
+        case_id = dec.get("customer_id", "")
+        if not case_id or case_id in seen:
+            continue
+        seen.add(case_id)
+
+        risk_pct  = dec.get("risk_score_pct", round(dec.get("fraud_probability", 0) * 100, 2))
+        decision  = dec.get("decision", "")
+
+        approval  = approvals.get(case_id)
+        if approval:
+            status    = "filed"
+            updated   = approval.get("time", dec.get("time", ""))[:10]
+            filed_by  = approval.get("analyst", "system")
+            narrative = {k: v for k, v in approval.get("narrative_snapshot", {}).items() if not k.startswith("_")}
+        else:
+            status    = "under_review" if decision == "HUMAN_REVIEW" else ("escalated" if decision == "AUTO_SAR" else "draft")
+            updated   = dec.get("time", "")[:10]
+            filed_by  = dec.get("analyst", "system")
+            narrative = {}   # no approved narrative yet
+
+        reports.append({
+            "id":           case_id,
+            "caseId":       case_id,
+            "caseNumber":   case_id,
+            "customerName": case_id,
+            "status":       status,
+            "riskScore":    risk_pct,
+            "createdAt":    dec.get("time", "")[:10],
+            "updatedAt":    updated,
+            "filedBy":      filed_by,
+            "narrative":    narrative,
+            "decision":     decision,
+        })
+
+    return sorted(reports, key=lambda r: r["createdAt"], reverse=True)
+
+
+def get_all_cases() -> list:
+    return build_live_cases()
+
+
+def get_all_alerts() -> list:
+    return build_live_alerts()
+
+
+def get_all_reports() -> list:
+    return build_live_reports()
+
+
+def build_ai_insights(cases: list, alerts: list) -> list:
+    """Generate AI insight cards from real audit log data."""
+    logs       = get_audit_logs()
+    decisions  = [e for e in logs if e.get("event") == "DECISION"]
+    approvals  = [e for e in logs if e.get("event") == "APPROVAL"]
+    insights   = []
+
+    if not decisions:
+        return []
+
+    # Insight 1: highest risk case
+    highest = max(decisions, key=lambda e: e.get("risk_score_pct", 0), default=None)
+    if highest and highest.get("risk_score_pct", 0) >= 60:
+        pct      = highest.get("risk_score_pct", 0)
+        signals  = highest.get("signals_triggered", [])
+        sig_name = signals[0]["signal"] if signals else "Multi-signal"
+        insights.append({
+            "style": "insight-high",
+            "color": "var(--risk-high)",
+            "title": f"{sig_name} Detected",
+            "detail": f"Case {highest['customer_id']} scored {pct}% — {len(signals)} signal(s) triggered. Immediate review recommended.",
+        })
+
+    # Insight 2: velocity / frequency anomalies
+    high_vel = [e for e in decisions if e.get("txn_snapshot", {}).get("txn_freq", 0) > 20]
+    if high_vel:
+        insights.append({
+            "style": "insight-medium",
+            "color": "var(--risk-medium)",
+            "title": "Velocity Anomaly",
+            "detail": f"{len(high_vel)} case(s) show transaction frequency above 20/month, indicating potential rapid fund movement.",
+        })
+
+    # Insight 3: SAR-ready count
+    sar_ready = [e for e in decisions if e.get("decision") == "AUTO_SAR"]
+    review    = [e for e in decisions if e.get("decision") == "HUMAN_REVIEW"]
+    if sar_ready or review:
+        insights.append({
+            "style": "insight-accent",
+            "color": "var(--accent)",
+            "title": "SAR Ready",
+            "detail": f"{len(sar_ready)} case(s) flagged AUTO_SAR and {len(review)} pending HUMAN_REVIEW. {len(approvals)} case(s) already approved.",
+        })
+
+    # Insight 4: crypto / offshore
+    crypto_cases = [e for e in decisions if e.get("txn_snapshot", {}).get("crypto_flag", 0) == 1]
+    if crypto_cases:
+        insights.append({
+            "style": "insight-medium",
+            "color": "var(--risk-medium)",
+            "title": "Crypto Exposure",
+            "detail": f"{len(crypto_cases)} case(s) involve cryptocurrency transactions — elevated anonymity and traceability risk.",
+        })
+
+    return insights[:3]   # cap at 3 for dashboard layout
+
+
+def build_analytics_data():
+    """Build MONTHLY_RISK, CASE_VOLUME, and TYPOLOGY_DIST from real audit log data."""
+    from collections import defaultdict
+    logs      = get_audit_logs()
+    decisions = [e for e in logs if e.get("event") == "DECISION"]
+    approvals = [e for e in logs if e.get("event") == "APPROVAL"]
+
+    monthly_risk  = defaultdict(lambda: {"high": 0, "medium": 0, "low": 0})
+    monthly_cases = defaultdict(int)
+    monthly_sars  = defaultdict(int)
+    typology_cnt  = defaultdict(int)
+
+    for entry in decisions:
+        ts    = entry.get("time", "")[:7]           # "YYYY-MM"
+        label = ts[5:7] + "/" + ts[2:4]             # "MM/YY"
+        pct   = entry.get("risk_score_pct", 0)
+        level = "high" if pct >= 70 else ("medium" if pct >= 40 else "low")
+        monthly_risk[label][level]  += 1
+        monthly_cases[label]        += 1
+        if entry.get("decision") == "AUTO_SAR":
+            monthly_sars[label]     += 1
+
+        # Typology from first signal or fallback
+        signals = entry.get("signals_triggered", [])
+        typ     = signals[0]["signal"] if signals else "General"
+        typology_cnt[typ] += 1
+
+    for entry in approvals:
+        ts    = entry.get("time", "")[:7]
+        label = ts[5:7] + "/" + ts[2:4]
+        monthly_sars[label] += 1
+
+    all_months = sorted(set(list(monthly_risk.keys()) + list(monthly_cases.keys())))
+
+    monthly_risk_list = [
+        {"month": m, "high": monthly_risk[m]["high"], "medium": monthly_risk[m]["medium"], "low": monthly_risk[m]["low"]}
+        for m in all_months
+    ]
+    case_volume_list = [
+        {"month": m, "cases": monthly_cases[m], "sars": monthly_sars.get(m, 0)}
+        for m in all_months
+    ]
+    typology_list = [{"name": k, "value": v} for k, v in sorted(typology_cnt.items(), key=lambda x: -x[1])]
+
+    # Fall back to static demo data if no real data exists yet
+    if not monthly_risk_list:
+        monthly_risk_list = MONTHLY_RISK
+    if not case_volume_list:
+        case_volume_list = CASE_VOLUME
+    if not typology_list:
+        typology_list = TYPOLOGY_DIST
+
+    return monthly_risk_list, case_volume_list, typology_list
 
 
 # ============================================================
@@ -542,9 +1252,20 @@ if "selected_case" not in st.session_state:
 if "selected_report" not in st.session_state:
     st.session_state.selected_report = None
 if "sar_narrative" not in st.session_state:
-    st.session_state.sar_narrative = dict(REPORTS[0]["narrative"])
+    st.session_state.sar_narrative = {
+        "introduction": "", "customerProfile": "", "transactionAnalysis": "",
+        "suspiciousIndicators": "", "conclusion": ""
+    }
 if "audit_logs" not in st.session_state:
     st.session_state.audit_logs = []
+if "cases" not in st.session_state:
+    st.session_state.cases = []
+if "last_analysis" not in st.session_state:
+    st.session_state.last_analysis = {}
+if "current_case_id" not in st.session_state:
+    st.session_state.current_case_id = None
+if "original_narrative" not in st.session_state:
+    st.session_state.original_narrative = {}
 if "user_name" not in st.session_state:
     st.session_state.user_name = "Sarah Chen"
 if "user_role" not in st.session_state:
@@ -566,19 +1287,50 @@ with st.sidebar:
     """, unsafe_allow_html=True)
     st.markdown("---")
 
-    pages = ["Dashboard", "Cases", "Alerts", "Reports", "Generate SAR", "Audit Trail", "Analytics", "Settings"]
-    icons = {"Dashboard": "📊", "Cases": "📁", "Alerts": "🔔", "Reports": "📄", "Generate SAR": "✍️", "Audit Trail": "🔍", "Analytics": "📈", "Settings": "⚙️"}
+    NAV_PAGES  = ["Dashboard", "Cases", "Alerts", "Reports"]
+    TOOL_PAGES = ["Generate SAR", "Audit Trail", "Analytics"]
+    icons = {
+        "Dashboard":   "📊", "Cases":       "📁", "Alerts":     "🔔",
+        "Reports":     "📄", "Generate SAR":"✍️", "Audit Trail":"🔍",
+        "Analytics":   "📈", "Settings":    "⚙️",
+    }
 
-    for p in pages:
-        if p == "Generate SAR":
-            st.markdown("<div style='font-size:0.7rem; color:rgba(232,228,223,0.4); text-transform:uppercase; letter-spacing:0.1em; margin:16px 0 4px 8px;'>Tools</div>", unsafe_allow_html=True)
-        if st.sidebar.button(f"{icons[p]}  {p}", key=f"nav_{p}", use_container_width=True,
-                             type="primary" if st.session_state.page == p else "secondary"):
+    # ── Main navigation ───────────────────────────────────────
+    st.markdown("<div style='font-size:0.68rem; color:rgba(232,228,223,0.4); text-transform:uppercase; letter-spacing:0.1em; margin:4px 0 4px 8px;'>Navigation</div>", unsafe_allow_html=True)
+    for p in NAV_PAGES:
+        if st.button(f"{icons[p]}  {p}", key=f"nav_{p}", use_container_width=True,
+                     type="primary" if st.session_state.page == p else "secondary"):
             st.session_state.page = p
             st.session_state.selected_case = None
             st.session_state.selected_report = None
             st.rerun()
 
+    # ── Tools section ─────────────────────────────────────────
+    st.markdown("<div style='height:6px'></div>", unsafe_allow_html=True)
+    _tool_active = st.session_state.page in TOOL_PAGES
+    with st.expander("🛠️  Tools", expanded=_tool_active):
+        for p in TOOL_PAGES:
+            if st.button(f"{icons[p]}  {p}", key=f"nav_{p}", use_container_width=True,
+                         type="primary" if st.session_state.page == p else "secondary"):
+                st.session_state.page = p
+                st.session_state.selected_case = None
+                st.session_state.selected_report = None
+                st.rerun()
+
+    # ── Settings ──────────────────────────────────────────────
+    st.markdown("<div style='height:4px'></div>", unsafe_allow_html=True)
+    if st.button(f"{icons['Settings']}  Settings", key="nav_Settings", use_container_width=True,
+                 type="primary" if st.session_state.page == "Settings" else "secondary"):
+        st.session_state.page = "Settings"
+        st.session_state.selected_case = None
+        st.session_state.selected_report = None
+        st.rerun()
+
+    st.markdown("---")
+    dark_icon = "☀️  Light Mode" if st.session_state.dark_mode else "🌙  Dark Mode"
+    if st.button(dark_icon, key="nav_dark_toggle", use_container_width=True):
+        st.session_state.dark_mode = not st.session_state.dark_mode
+        st.rerun()
     st.markdown("---")
     initials = "".join(w[0] for w in st.session_state.user_name.split())
     st.markdown(f"""
@@ -600,10 +1352,13 @@ def page_dashboard():
     st.markdown(f"# Welcome back, {first}")
     st.markdown('<p class="subtitle">Here\'s your compliance overview for today.</p>', unsafe_allow_html=True)
 
-    high = sum(1 for c in CASES if c["riskLevel"] == "high")
-    med = sum(1 for c in CASES if c["riskLevel"] == "medium")
-    low = sum(1 for c in CASES if c["riskLevel"] == "low")
-    new_alerts = sum(1 for a in ALERTS if a["status"] == "new")
+    _cases = get_all_cases()
+    _alerts = get_all_alerts()
+    _reports = get_all_reports()
+    high = sum(1 for c in _cases if c["riskLevel"] == "high")
+    med = sum(1 for c in _cases if c["riskLevel"] == "medium")
+    low = sum(1 for c in _cases if c["riskLevel"] == "low")
+    new_alerts = sum(1 for a in _alerts if a["status"] == "new")
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -620,44 +1375,120 @@ def page_dashboard():
     col1, col2, col3 = st.columns(3)
 
     with col1:
-        st.markdown('<div class="card"><div class="card-header">✨ AI Insights</div>', unsafe_allow_html=True)
-        st.markdown("""
-        <div class="insight-high"><div style="font-weight:600; color:var(--risk-high); font-size:0.85rem;">Structuring Pattern Detected</div><div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">Meridian Holdings LLC shows classic deposit structuring across 5 branches. Confidence: 96%</div></div>
-        <div class="insight-medium"><div style="font-weight:600; color:var(--risk-medium); font-size:0.85rem;">Velocity Anomaly</div><div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">3 accounts show 400%+ increase in transaction volume this week.</div></div>
-        <div class="insight-accent"><div style="font-weight:600; color:var(--accent); font-size:0.85rem;">SAR Ready</div><div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">2 cases have sufficient evidence for SAR generation. Review recommended.</div></div>
-        """, unsafe_allow_html=True)
-        st.markdown('</div>', unsafe_allow_html=True)
+        insights = build_ai_insights(_cases, _alerts)
+        insight_html = '<div class="card"><div class="card-header">✨ AI Insights</div>'
+        if insights:
+            for ins in insights:
+                insight_html += f"""
+                <div class="{ins['style']}">
+                    <div style="font-weight:600; color:{ins['color']}; font-size:0.85rem;">{ins['title']}</div>
+                    <div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">{ins['detail']}</div>
+                </div>"""
+        else:
+            insight_html += '<div style="font-size:0.82rem; color:var(--muted); padding:12px;">No insights yet. Run an analysis in Generate SAR to populate this section.</div>'
+        insight_html += '</div>'
+        st.markdown(insight_html, unsafe_allow_html=True)
 
     with col2:
         st.markdown('<div class="card"><div class="card-header">Recent Alerts</div>', unsafe_allow_html=True)
-        for a in ALERTS[:5]:
-            st.markdown(f"""
-            <div style="display:flex; align-items:flex-start; gap:12px; padding:10px; border-radius:8px; margin-bottom:4px;">
-                {risk_badge(a['severity'])}
-                <div style="min-width:0;">
-                    <div style="font-size:0.85rem; font-weight:500;">{a['type']}</div>
-                    <div style="font-size:0.75rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:200px;">{a['description']}</div>
+        if _alerts:
+            for a in _alerts[:5]:
+                st.markdown(f"""
+                <div style="display:flex; align-items:flex-start; gap:12px; padding:10px; border-radius:8px; margin-bottom:4px;">
+                    {risk_badge(a['severity'])}
+                    <div style="min-width:0;">
+                        <div style="font-size:0.85rem; font-weight:500;">{a['type']}</div>
+                        <div style="font-size:0.75rem; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:200px;">{a['description']}</div>
+                    </div>
                 </div>
-            </div>
-            """, unsafe_allow_html=True)
+                """, unsafe_allow_html=True)
+        else:
+            st.markdown('<div style="font-size:0.82rem; color:var(--muted); padding:12px;">No alerts yet. Run an analysis to generate real alerts.</div>', unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
 
     with col3:
         st.markdown('<div class="card"><div class="card-header">📄 Recent Reports</div>', unsafe_allow_html=True)
-        for r in REPORTS:
-            st.markdown(f"""
-            <div style="display:flex; justify-content:space-between; align-items:center; padding:10px; border-radius:8px; margin-bottom:4px;">
-                <div>
-                    <div style="font-size:0.85rem; font-weight:500;">{r['caseNumber']}</div>
-                    <div style="font-size:0.75rem; color:var(--muted);">{r['customerName']}</div>
+        if _reports:
+            for r in _reports[:5]:
+                st.markdown(f"""
+                <div style="display:flex; justify-content:space-between; align-items:center; padding:10px; border-radius:8px; margin-bottom:4px;">
+                    <div>
+                        <div style="font-size:0.85rem; font-weight:500;">{r['caseNumber']}</div>
+                        <div style="font-size:0.75rem; color:var(--muted);">{r['customerName']}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        {status_badge(r['status'])}
+                        <div style="font-size:0.7rem; color:var(--muted); margin-top:4px;">{r['updatedAt']}</div>
+                    </div>
                 </div>
-                <div style="text-align:right;">
-                    {status_badge(r['status'])}
-                    <div style="font-size:0.7rem; color:var(--muted); margin-top:4px;">{r['updatedAt']}</div>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
+                """, unsafe_allow_html=True)
+        else:
+            st.markdown('<div style="font-size:0.82rem; color:var(--muted); padding:12px;">No filed reports yet. Approve a case to create a report.</div>', unsafe_allow_html=True)
         st.markdown('</div>', unsafe_allow_html=True)
+
+    # ── Quick Access Tools ────────────────────────────────────
+    st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
+
+    hdr_col, btn_col = st.columns([3, 1])
+    with hdr_col:
+        st.markdown("### 🛠️ Quick Access")
+        st.markdown('<p class="subtitle" style="margin-bottom:0;">Jump directly to your compliance tools.</p>', unsafe_allow_html=True)
+    with btn_col:
+        st.markdown("<div style='height:18px'></div>", unsafe_allow_html=True)
+        if st.button("☰  Open Sidebar", key="dash_open_sidebar", use_container_width=True):
+            # JS clicks the Streamlit sidebar expand button (works when sidebar is collapsed)
+            st_components.html("""
+            <script>
+                (function() {
+                    const doc = window.parent.document;
+                    // Try the collapsed-control button first
+                    let btn = doc.querySelector('[data-testid="stSidebarCollapsedControl"] button');
+                    // Fallback: any button with aria-label containing "sidebar"
+                    if (!btn) {
+                        doc.querySelectorAll('button').forEach(b => {
+                            if ((b.getAttribute('aria-label') || '').toLowerCase().includes('sidebar')) btn = b;
+                        });
+                    }
+                    if (btn) btn.click();
+                })();
+            </script>
+            """, height=0, scrolling=False)
+
+    st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+    t1, t2, t3 = st.columns(3)
+    with t1:
+        st.markdown("""
+        <div class="card" style="text-align:center; padding:28px 16px;">
+            <div style="font-size:2rem; margin-bottom:10px;">✍️</div>
+            <div style="font-weight:700; font-size:1rem; margin-bottom:6px;">Generate SAR</div>
+            <div style="font-size:0.8rem; color:var(--muted);">Input transaction data, run the ML model, and generate a full AI-written SAR narrative ready for analyst review.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Open Generate SAR →", key="dash_tool_sar", use_container_width=True):
+            st.session_state.page = "Generate SAR"
+            st.rerun()
+    with t2:
+        st.markdown("""
+        <div class="card" style="text-align:center; padding:28px 16px;">
+            <div style="font-size:2rem; margin-bottom:10px;">🔍</div>
+            <div style="font-weight:700; font-size:1rem; margin-bottom:6px;">Audit Trail</div>
+            <div style="font-size:0.8rem; color:var(--muted);">Review the full decision history for any case — signals triggered, feature importances, analyst edits, and approvals.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Open Audit Trail →", key="dash_tool_audit", use_container_width=True):
+            st.session_state.page = "Audit Trail"
+            st.rerun()
+    with t3:
+        st.markdown("""
+        <div class="card" style="text-align:center; padding:28px 16px;">
+            <div style="font-size:2rem; margin-bottom:10px;">📈</div>
+            <div style="font-weight:700; font-size:1rem; margin-bottom:6px;">Analytics</div>
+            <div style="font-size:0.8rem; color:var(--muted);">Explore risk trends, case volumes by month, SAR filing rates, and typology distribution across all analysed cases.</div>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Open Analytics →", key="dash_tool_analytics", use_container_width=True):
+            st.session_state.page = "Analytics"
+            st.rerun()
 
 
 # ============================================================
@@ -673,7 +1504,12 @@ def page_cases():
     with col2:
         risk_filter = st.selectbox("Risk", ["all", "high", "medium", "low"], key="case_risk_filter", label_visibility="collapsed")
 
-    filtered = [c for c in CASES
+    all_cases = get_all_cases()
+    if not all_cases:
+        st.info("No cases yet. Run an analysis in Generate SAR to create a real case.")
+        return
+
+    filtered = [c for c in all_cases
                 if (not search or search.lower() in c["customerName"].lower() or search.lower() in c["caseNumber"].lower())
                 and (risk_filter == "all" or c["riskLevel"] == risk_filter)]
 
@@ -716,7 +1552,7 @@ def page_cases():
 # ============================================================
 def page_case_detail():
     case_id = st.session_state.selected_case
-    case = next((c for c in CASES if c["id"] == case_id), None)
+    case = next((c for c in get_all_cases() if c["id"] == case_id), None)
     if not case:
         st.error("Case not found.")
         return
@@ -757,7 +1593,7 @@ def page_case_detail():
     """, unsafe_allow_html=True)
 
     # Transactions
-    txns = [t for t in TRANSACTIONS if t["caseId"] == case_id]
+    txns = [t for t in TRANSACTIONS if t.get("caseId") == case_id]
     if txns:
         rows = ""
         for t in txns:
@@ -775,7 +1611,7 @@ def page_case_detail():
         """, unsafe_allow_html=True)
 
     # Related alerts
-    case_alerts = [a for a in ALERTS if a["caseId"] == case_id]
+    case_alerts = [a for a in get_all_alerts() if a.get("caseId") == case_id]
     if case_alerts:
         st.markdown('<div class="card"><div class="card-header">Related Alerts</div>', unsafe_allow_html=True)
         for a in case_alerts:
@@ -801,10 +1637,15 @@ def page_alerts():
     st.markdown("# Alerts")
     st.markdown('<p class="subtitle">Monitor and manage suspicious activity alerts.</p>', unsafe_allow_html=True)
 
-    for a in ALERTS:
-        tags_html = " ".join(f'<span class="badge badge-tag">{t}</span>' for t in a["tags"])
-        case = next((c for c in CASES if c["id"] == a["caseId"]), None)
-        case_name = case["customerName"] if case else "Unknown"
+    _all_alerts = get_all_alerts()
+    _all_cases  = get_all_cases()
+    if not _all_alerts:
+        st.info("No alerts yet. Run an analysis in Generate SAR to create real alerts.")
+        return
+    for a in _all_alerts:
+        tags_html = " ".join(f'<span class="badge badge-tag">{t}</span>' for t in a.get("tags", []))
+        case = next((c for c in _all_cases if c["id"] == a.get("caseId")), None)
+        case_name = case["customerName"] if case else a.get("caseId", "Unknown")
 
         st.markdown(f"""
         <div class="card" style="display:flex; gap:16px; align-items:flex-start;">
@@ -830,7 +1671,11 @@ def page_reports():
     st.markdown("# Reports")
     st.markdown('<p class="subtitle">View and manage SAR reports.</p>', unsafe_allow_html=True)
 
-    for r in REPORTS:
+    _all_reports = get_all_reports()
+    if not _all_reports:
+        st.info("No filed reports yet. Approve a case in Generate SAR to create a real report.")
+        return
+    for r in _all_reports:
         score_color = "var(--risk-high)" if r["riskScore"] >= 70 else ("var(--risk-medium)" if r["riskScore"] >= 40 else "var(--risk-low)")
         filed_by = f" • Filed by {r.get('filedBy', '')}" if r.get("filedBy") else ""
 
@@ -852,7 +1697,7 @@ def page_reports():
         """, unsafe_allow_html=True)
 
     # Report detail selector
-    report_opts = {r["caseNumber"]: r["id"] for r in REPORTS}
+    report_opts = {r["caseNumber"]: r["id"] for r in _all_reports}
     selected = st.selectbox("View report details:", ["Select a report..."] + list(report_opts.keys()), key="report_select")
     if selected != "Select a report...":
         st.session_state.selected_report = report_opts[selected]
@@ -865,7 +1710,7 @@ def page_reports():
 # ============================================================
 def page_report_detail():
     report_id = st.session_state.selected_report
-    report = next((r for r in REPORTS if r["id"] == report_id), None)
+    report = next((r for r in get_all_reports() if r["id"] == report_id), None)
     if not report:
         st.error("Report not found.")
         return
@@ -890,28 +1735,107 @@ def page_report_detail():
 
     st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
 
-    narr = report["narrative"]
-    sections = [("Introduction", narr["introduction"]), ("Customer Profile", narr["customerProfile"]),
-                ("Transaction Analysis", narr["transactionAnalysis"]), ("Suspicious Indicators", narr["suspiciousIndicators"]),
-                ("Conclusion", narr["conclusion"])]
+    narr = report.get("narrative", {})
 
-    for title, text in sections:
+    if not narr:
+        # No approved narrative yet — show signals and reasons from the DECISION event
+        all_logs  = get_audit_logs()
+        dec_entry = next((e for e in all_logs
+                          if e.get("event") == "DECISION" and e.get("customer_id") == report["id"]), {})
+        signals   = dec_entry.get("signals_triggered", [])
+        reasons   = dec_entry.get("reasons", [])
         st.markdown(f"""
-        <div class="card">
-            <div class="card-header">{title}</div>
-            <div style="font-size:0.9rem; line-height:1.7; color:var(--text);">{text}</div>
+        <div class="card" style="border-left:3px solid var(--risk-medium);">
+            <div class="card-header">⚠️ Narrative Not Yet Available</div>
+            <div style="font-size:0.85rem; color:var(--muted); margin-bottom:12px;">
+                This case has not been approved yet. Go to <strong>Generate SAR</strong>,
+                review the narrative, and click <strong>Approve &amp; Submit</strong> to file the report.
+            </div>
+            <div style="font-weight:600; font-size:0.85rem; margin-bottom:6px;">Decision: {report.get('decision','—')}</div>
+            {"".join(f'<div style="font-size:0.82rem; color:var(--muted); padding:4px 0; border-bottom:1px solid var(--border);">• {r}</div>' for r in reasons)}
+        </div>
+        """, unsafe_allow_html=True)
+    else:
+        sections = [
+            ("Introduction",          narr.get("introduction",         "")),
+            ("Customer Profile",      narr.get("customerProfile",      "")),
+            ("Transaction Analysis",  narr.get("transactionAnalysis",  "")),
+            ("Suspicious Indicators", narr.get("suspiciousIndicators", "")),
+            ("Conclusion",            narr.get("conclusion",           "")),
+        ]
+        for title, text in sections:
+            if not text:
+                continue
+            display_text = str(text).replace("\n", "<br>")
+            st.markdown(f"""
+            <div class="card">
+                <div class="card-header">{title}</div>
+                <div style="font-size:0.9rem; line-height:1.8; color:var(--text); white-space:pre-wrap;">{display_text}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+
+    # Recover txn_snapshot for PDF from audit log if available
+    all_logs   = _normalise_logs(get_audit_logs())
+    dec_entry  = next((e for e in all_logs if e.get("event") == "DECISION" and e.get("customer_id") == report["id"]), {})
+    txn_snap   = dec_entry.get("txn_snapshot", {})
+    pdf_row    = txn_snap if txn_snap else {"amount": report.get("riskScore", 0) * 1000}
+    already_filed = report.get("status") == "filed"
+
+    # ── Action buttons ────────────────────────────────────────
+    if not already_filed:
+        st.markdown("""
+        <div class="card" style="border-left:3px solid var(--accent); padding:14px 20px;">
+            <div style="font-weight:600; font-size:0.9rem; margin-bottom:4px;">Ready to file this report?</div>
+            <div style="font-size:0.82rem; color:var(--muted);">
+                Review the narrative above, then click <strong>Approve &amp; File</strong> to mark this case as filed
+                and lock the audit trail.
+            </div>
         </div>
         """, unsafe_allow_html=True)
 
-    col1, col2 = st.columns(2)
+    col1, col2, col3, col4 = st.columns(4)
     with col1:
-        if st.button("🔍 View Audit Trail", use_container_width=True):
+        if st.button("🔍 Audit Trail", use_container_width=True):
+            st.session_state.current_case_id = report["id"]
             st.session_state.page = "Audit Trail"
             st.rerun()
     with col2:
-        if st.button("✍️ Edit in SAR Generator", use_container_width=True):
+        if st.button("✍️ Edit Narrative", use_container_width=True):
             st.session_state.page = "Generate SAR"
             st.rerun()
+    with col3:
+        if not already_filed:
+            if st.button("✅ Approve & File", use_container_width=True, type="primary"):
+                narrative_to_save = narr if narr else {}
+                log_approval(
+                    customer_id=report["id"],
+                    analyst=st.session_state.user_name,
+                    decision=report.get("decision", dec_entry.get("decision", "HUMAN_REVIEW")),
+                    narrative_snapshot=narrative_to_save,
+                )
+                st.success(f"Case {report['id']} approved and filed by {st.session_state.user_name}.")
+                st.rerun()
+        else:
+            st.markdown('<div style="font-size:0.82rem; color:var(--risk-low); padding:10px 0; text-align:center;">✅ Filed</div>', unsafe_allow_html=True)
+    with col4:
+        try:
+            pdf_bytes = build_sar_pdf(
+                narrative=narr if narr else {"introduction": "Narrative pending approval."},
+                row=pdf_row,
+                prob=report["riskScore"] / 100,
+                case_number=report["caseNumber"],
+            )
+            st.download_button(
+                label="📥 Download PDF",
+                data=pdf_bytes,
+                file_name=f"{report['caseNumber']}.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+        except Exception as e:
+            st.warning(f"PDF unavailable: {e}")
 
 
 # ============================================================
@@ -921,7 +1845,107 @@ def page_generate_sar():
     st.markdown("# Generate SAR")
     st.markdown('<p class="subtitle">AI-powered narrative generation with full explainability.</p>', unsafe_allow_html=True)
 
-    # Action buttons
+    # ── Transaction Input Form ────────────────────────────────
+    with st.expander("📋 Transaction Input", expanded=True):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            st.markdown("**Amounts & Ratios**")
+            amount            = st.number_input("Amount (₦)", min_value=0.0, value=500000.0, step=10000.0)
+            salary            = st.number_input("Customer Salary (₦)", min_value=0.0, value=200000.0, step=10000.0)
+            salary_vs_amount  = st.number_input("Salary vs Amount Ratio", min_value=0.0, value=2.5, step=0.5)
+            rolling_24h       = st.number_input("Rolling 24h Amount (₦)", min_value=0.0, value=600000.0, step=10000.0)
+            user_avg          = st.number_input("User Avg Amount (₦)", min_value=0.0, value=150000.0, step=10000.0)
+            hist_max          = st.number_input("Historical Max Amount (₦)", min_value=0.0, value=400000.0, step=10000.0)
+        with c2:
+            st.markdown("**Behaviour Scores**")
+            velocity_score    = st.number_input("Velocity Score", min_value=0.0, value=6.0, step=1.0)
+            txn_freq          = st.number_input("Txn Frequency (30d)", min_value=0, value=15)
+            foreign_txn       = st.number_input("Foreign Txn Count", min_value=0, value=2)
+            behavior_dev      = st.slider("Behavior Deviation", 0.0, 5.0, 1.5)
+            layering_score    = st.slider("Layering Score", 0.0, 1.0, 0.3)
+            smurfing_score    = st.slider("Smurfing Score", 0.0, 1.0, 0.2)
+            offshore_score    = st.slider("Offshore Score", 0.0, 1.0, 0.1)
+            burst_score       = st.slider("Burst Score", 0.0, 1.0, 0.4)
+        with c3:
+            st.markdown("**Ratios & Flags**")
+            crypto_ratio      = st.slider("Crypto Ratio", 0.0, 1.0, 0.0)
+            foreign_ratio     = st.slider("Foreign Ratio", 0.0, 1.0, 0.1)
+            night_ratio       = st.slider("Night Ratio", 0.0, 1.0, 0.2)
+            same_amt_ratio    = st.slider("Same Amount Ratio", 0.0, 1.0, 0.1)
+            vel_amt_ratio     = st.number_input("Velocity/Amount Ratio", min_value=0.0, value=0.01, step=0.01)
+            round_amount      = int(st.checkbox("Round Amount", value=False))
+            high_amount_flag  = int(st.checkbox("High Amount Flag", value=True))
+            crypto_flag       = int(st.checkbox("Crypto Involved", value=False))
+            is_night          = int(st.checkbox("Night Transaction", value=True))
+            is_weekend        = int(st.checkbox("Weekend", value=False))
+            new_country_flag  = int(st.checkbox("New Country", value=False))
+            beyond_hist       = int(amount > hist_max)
+
+    st.markdown("**Time & Pattern Signals**")
+    t1, t2 = st.columns(2)
+    with t1:
+        unique_hours      = st.number_input("Unique Hours Active", min_value=0, value=8)
+        time_diversity    = st.slider("Time Diversity", 0.0, 1.0, 0.5)
+    with t2:
+        time_ts           = st.number_input("Timestamp (epoch)", min_value=0.0, value=float(int(datetime.now().timestamp())))
+
+    st.markdown("**Categorical Fields**")
+    cat1, cat2, cat3, cat4 = st.columns(4)
+    with cat1:
+        occupation = st.selectbox("Occupation", ["Business", "Employee", "Freelancer"])
+    with cat2:
+        channel    = st.selectbox("Channel", ["Card", "Crypto", "UPI", "Wire"])
+    with cat3:
+        country    = st.selectbox("Country", ["India", "Singapore", "UAE", "UK", "USA"])
+    with cat4:
+        counterparty = st.selectbox("Counterparty", ["Family", "Hospital", "Merchant", "Shell", "Unknown", "Wallet"])
+
+    # Build 47-feature vector with one-hot encoding
+    txn_data = {
+        "amount": amount, "foreign_txn": foreign_txn, "crypto_ratio": crypto_ratio,
+        "salary": salary, "txn_freq": txn_freq, "salary_vs_amount": salary_vs_amount,
+        "foreign_ratio": foreign_ratio, "high_amount_flag": high_amount_flag,
+        "crypto_flag": crypto_flag, "velocity_score": velocity_score,
+        "layering_score": layering_score, "round_amount": round_amount,
+        "smurfing_score": smurfing_score, "offshore_score": offshore_score,
+        "behavior_deviation": behavior_dev, "is_night": is_night,
+        "night_ratio": night_ratio, "is_weekend": is_weekend,
+        "burst_score": burst_score, "same_amount_ratio": same_amt_ratio,
+        "new_country_flag": new_country_flag, "rolling_24h_amount": rolling_24h,
+        "velocity_amount_ratio": vel_amt_ratio, "unique_hours": unique_hours,
+        "time_diversity": time_diversity, "time_ts": time_ts,
+        "user_avg_amount": user_avg, "historical_max": hist_max,
+        "beyond_historical": beyond_hist,
+        # one-hot occupation
+        "occupation_Business":  int(occupation == "Business"),
+        "occupation_Employee":  int(occupation == "Employee"),
+        "occupation_Freelancer":int(occupation == "Freelancer"),
+        # one-hot channel
+        "channel_Card":  int(channel == "Card"),
+        "channel_Crypto":int(channel == "Crypto"),
+        "channel_UPI":   int(channel == "UPI"),
+        "channel_Wire":  int(channel == "Wire"),
+        # one-hot country
+        "country_India":     int(country == "India"),
+        "country_Singapore": int(country == "Singapore"),
+        "country_UAE":       int(country == "UAE"),
+        "country_UK":        int(country == "UK"),
+        "country_USA":       int(country == "USA"),
+        # one-hot counterparty
+        "counterparty_Family":   int(counterparty == "Family"),
+        "counterparty_Hospital": int(counterparty == "Hospital"),
+        "counterparty_Merchant": int(counterparty == "Merchant"),
+        "counterparty_Shell":    int(counterparty == "Shell"),
+        "counterparty_Unknown":  int(counterparty == "Unknown"),
+        "counterparty_Wallet":   int(counterparty == "Wallet"),
+        # legacy context fields for care_model
+        "emergency_pattern":   int(counterparty == "Hospital" and is_night),
+        "repeat_spike_pattern":int(burst_score > 0.5),
+        "counterparty_risk":   {"Family":10,"Hospital":0,"Merchant":20,"Wallet":40,"Shell":60,"Unknown":70}[counterparty],
+        "network_risk":        velocity_score * txn_freq,
+    }
+
+    # ── Action Buttons ────────────────────────────────────────
     col1, col2, col3 = st.columns(3)
     with col1:
         gen_btn = st.button("✨ Generate SAR", use_container_width=True)
@@ -931,250 +1955,435 @@ def page_generate_sar():
         approve_btn = st.button("✅ Approve Filing", use_container_width=True)
 
     if gen_btn:
-        with st.spinner("🤖 AI generating SAR narrative..."):
-            sample_data = {
-                "amount_ngn": 500000,
-                "velocity_score": 6,
-                "geo_anomaly_score": 0.8,
-                "spending_deviation_score": 1.2,
-                "txn_count_last_1h": 4,
-                "txn_count_last_24h": 10,
-                "merchant_fraud_rate": 0.3,
-                "channel_risk_score": 0.5,
-                "location_fraud_risk": 0.6,
-                "persona_fraud_risk": 0.4,
-                "is_device_shared": 1,
-                "is_ip_shared": 0,
-                "is_night_txn": 1,
-                "is_weekend": 0
-            }
+        with st.spinner("Running ML model + context engine..."):
+            result = run_full_analysis(txn_data)
 
-            # 🔥 ML CALL
-            risk = calculate_risk_score(sample_data)
-            if risk >= 80:
-                risk_type = "HIGH"
-            elif risk >= 60:
-                risk_type = "MEDIUM"
-            else:
-                risk_type = "LOW"
+        if result:
+            prob   = result["prob"]
+            risk   = result["risk_score"]
+            decision = result["decision"]
 
-            st.session_state.cases.append({
-                "risk": risk,
-                "type": risk_type
-            })
+            # Write to session state
+            narrative = generate_sar_narrative(txn_data, prob)
+            narrative["_prob"]     = prob
+            narrative["_decision"] = decision
+            narrative["_intent"]   = result["intent"]
+            narrative["_typology"] = result["typology"]
+            st.session_state.sar_narrative = narrative
+            st.session_state.last_analysis = result
+            st.session_state.cases.append({"risk": risk, "type": decision})
 
-            # 🔥 LLM CALL
-            result = generate_sar_narrative(sample_data)
+            # Generate a stable case ID for this session
+            case_id = f"TXN-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+            st.session_state.current_case_id = case_id
+            # Store original AI narrative so we can diff edits later
+            st.session_state.original_narrative = dict(narrative)
+            # Force text area widget states to reflect the new narrative
+            # (Streamlit ignores value= after first render; must write directly to widget keys)
+            for _k in ["introduction","customerProfile","transactionAnalysis","suspiciousIndicators","conclusion"]:
+                st.session_state[f"sar_{_k}"] = narrative.get(_k, "")
+                st.session_state[f"saved_flag_{_k}"] = False
 
-            # SAVE
-            st.session_state.sar_narrative = result
+            # Log to audit trail — now with full context
+            log_decision(
+                customer_id=case_id,
+                prob=prob,
+                decision=decision,
+                signals=result["signals"],
+                reasons=result["reasons"],
+                analyst=st.session_state.user_name,
+                top_features=result.get("top_features", []),
+                txn_snapshot={k: txn_data[k] for k in
+                    ["amount", "velocity_score", "txn_freq", "behavior_deviation",
+                     "layering_score", "smurfing_score", "offshore_score"]
+                    if k in txn_data},
+            )
             st.session_state.audit_logs.append({
                 "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                "action": f"SAR Generated (Risk: {risk}%)",
-                "actor": "AI"
+                "action": f"SAR Generated — Decision: {decision} (Risk: {risk}%)",
+                "actor": st.session_state.user_name,
             })
 
-        # 🔥 SHOW RESULT
-        st.success(f"🔥 Risk Score: {risk}%")
-        st.success("SAR narrative generated successfully!")
+            # Result banner
+            col_a, col_b, col_c = st.columns(3)
+            color = "#EF4444" if risk >= 80 else ("#F59E0B" if risk >= 60 else "#22C55E")
+            col_a.markdown(f'<div class="metric-card" style="border-left:4px solid {color};"><div class="metric-label">RISK SCORE</div><div class="metric-value" style="color:{color};">{risk}%</div></div>', unsafe_allow_html=True)
+            col_b.markdown(f'<div class="metric-card"><div class="metric-label">DECISION</div><div style="margin-top:8px; font-weight:700; font-size:1rem;">{decision}</div></div>', unsafe_allow_html=True)
+            col_c.markdown(f'<div class="metric-card"><div class="metric-label">TYPOLOGY</div><div style="margin-top:8px; font-size:0.9rem; font-weight:500;">{result["typology"]}</div></div>', unsafe_allow_html=True)
+            sig_names = ", ".join(s["signal"] for s in result["signals"]) or "None"
+            st.success(f"Intent: {result['intent']}  |  Signals triggered ({len(result['signals'])}): {sig_names}")
 
     if save_btn:
-        st.session_state.audit_logs.append({"time": datetime.now().strftime("%Y-%m-%d %H:%M"), "action": "Draft Saved", "actor": st.session_state.user_name})
-        st.success("Draft saved successfully!")
+        original = st.session_state.get("original_narrative", {})
+        case_id  = st.session_state.get("current_case_id", "UNKNOWN")
+        edited_sections = []
+
+        for key in ["introduction","customerProfile","transactionAnalysis","suspiciousIndicators","conclusion"]:
+            # Skip sections already saved individually via per-section button
+            if st.session_state.get(f"saved_flag_{key}"):
+                continue
+            current_text  = st.session_state.get(f"sar_{key}", st.session_state.get("sar_narrative", {}).get(key, ""))
+            original_text = original.get(key, "")
+            if current_text.strip() != original_text.strip():
+                log_human_edit(
+                    customer_id=case_id,
+                    section=key,
+                    original_text=original_text,
+                    edited_text=current_text,
+                    analyst=st.session_state.user_name,
+                )
+                edited_sections.append(key)
+
+        msg = f"Draft saved. Edits recorded for: {', '.join(edited_sections)}" if edited_sections else "Draft saved — all sections already saved or unchanged."
+        st.session_state.audit_logs.append({
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "action": msg, "actor": st.session_state.user_name
+        })
+        st.success(msg)
 
     if approve_btn:
-        st.session_state.audit_logs.append({"time": datetime.now().strftime("%Y-%m-%d %H:%M"), "action": "Filing Approved", "actor": st.session_state.user_name})
-        st.success("SAR approved for filing!")
+        if st.session_state.last_analysis:
+            # Sync latest edits
+            narr_at_approval = dict(st.session_state.get("sar_narrative", {}))
+            for key in ["introduction","customerProfile","transactionAnalysis","suspiciousIndicators","conclusion"]:
+                if f"sar_{key}" in st.session_state:
+                    narr_at_approval[key] = st.session_state[f"sar_{key}"]
+
+            # Persist approval with narrative snapshot
+            log_approval(
+                customer_id=st.session_state.get("current_case_id", "UNKNOWN"),
+                analyst=st.session_state.user_name,
+                decision=st.session_state.last_analysis.get("decision", ""),
+                narrative_snapshot=narr_at_approval,
+            )
+            saved = save_case_to_db(txn_data, st.session_state.last_analysis)
+            db_msg = "Saved to MongoDB." if saved else "Saved to local audit log."
+        else:
+            db_msg = "No analysis to save — run Generate first."
+        st.session_state.audit_logs.append({
+            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "action": "Filing Approved", "actor": st.session_state.user_name
+        })
+        st.success(f"SAR approved for filing by {st.session_state.user_name}. {db_msg}")
+
+    # PDF download is placed BELOW the editor so edits are captured — see end of page
 
     st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
 
-    # Split layout
+    # ── Narrative Editor + Flagged Rules ─────────────────────
     left, right = st.columns([2, 1])
 
+    SAR_SECTIONS = [
+        ("introduction",        "✍️ Introduction"),
+        ("customerProfile",     "✍️ Customer Profile"),
+        ("transactionAnalysis", "✍️ Transaction Analysis"),
+        ("suspiciousIndicators","⚠️ Suspicious Indicators"),
+        ("conclusion",          "🛡️ Conclusion"),
+    ]
+
     with left:
-        sections = [
-            ("introduction", "✍️ Introduction"),
-            ("customerProfile", "✍️ Customer Profile"),
-            ("transactionAnalysis", "✍️ Transaction Analysis"),
-            ("suspiciousIndicators", "⚠️ Suspicious Indicators"),
-            ("conclusion", "🛡️ Conclusion"),
-        ]
-        for key, title in sections:
+        st.markdown("""
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">
+            <span style="font-size:0.8rem; color:var(--muted); background:var(--glow-accent);
+                         border:1px solid rgba(59,158,255,0.2); border-radius:6px; padding:4px 10px;">
+                ✏️ All sections are editable — your changes are saved automatically
+            </span>
+        </div>
+        """, unsafe_allow_html=True)
+
+        for key, title in SAR_SECTIONS:
             st.markdown(f'<div class="card"><div class="card-header">{title}</div></div>', unsafe_allow_html=True)
-            st.session_state.sar_narrative[key] = st.text_area(
-                title, value=st.session_state.sar_narrative[key],
-                height=140, key=f"sar_{key}", label_visibility="collapsed"
+            edited_text = st.text_area(
+                title,
+                value=st.session_state.sar_narrative.get(key, ""),
+                height=140,
+                key=f"sar_{key}",
+                label_visibility="collapsed",
             )
+            st.session_state.sar_narrative[key] = edited_text
+
+            save_key = f"save_section_{key}"
+            saved_key = f"saved_flag_{key}"
+            if st.button(f"💾 Save Changes — {title.split()[-1]}", key=save_key, use_container_width=False):
+                original_text = st.session_state.get("original_narrative", {}).get(key, "")
+                case_id = st.session_state.get("current_case_id", "UNKNOWN")
+                if edited_text.strip() != original_text.strip():
+                    log_human_edit(
+                        customer_id=case_id,
+                        section=key,
+                        original_text=original_text,
+                        edited_text=edited_text,
+                        analyst=st.session_state.user_name,
+                    )
+                    st.session_state[saved_key] = True
+                    st.success(f"Changes saved to audit trail for '{title.split()[-1]}' section.")
+                else:
+                    st.info("No changes detected — text matches the original AI draft.")
 
     with right:
-        # Why flagged panel
-        st.markdown("""
-        <div class="card insight-premium" style="border: 1px solid rgba(191,163,111,0.3);">
-            <div class="card-header">✨ Why Was This Flagged?</div>
-        """, unsafe_allow_html=True)
+        # Dynamic flagged rules from last analysis
+        ana = st.session_state.last_analysis
+        if ana:
+            dyn_rules = []
+            prob_pct = int(ana.get("prob", 0) * 100)
+            if prob_pct > 0:
+                dyn_rules.append({"rule": "ML Fraud Score",      "confidence": prob_pct,                          "description": f"XGBoost probability: {prob_pct}%"})
+            for r in ana.get("reasons", []):
+                dyn_rules.append({"rule": "Risk Signal",         "confidence": min(prob_pct + 5, 99),             "description": r})
+            dyn_rules.append(    {"rule": "Context Score",       "confidence": min(abs(int(ana.get("context_score", 0))), 99), "description": f"Context engine score: {ana.get('context_score', 0)}"})
+            display_rules = dyn_rules[:5]
+        else:
+            # No analysis yet — show a prompt instead of fake rules
+            display_rules = []
 
-        for r in FLAGGED_RULES:
+        flagged_html = '<div class="card insight-premium" style="border:1px solid rgba(191,163,111,0.3);"><div class="card-header">✨ Why Was This Flagged?</div>'
+        if display_rules:
+            for r in display_rules:
+                conf = max(1, min(r["confidence"], 99))
+                flagged_html += f"""
+                <div class="card" style="margin-bottom:12px;">
+                    <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
+                        <span style="font-size:0.85rem; font-weight:500;">{r['rule']}</span>
+                        <span class="badge badge-status">{conf}%</span>
+                    </div>
+                    <div style="font-size:0.8rem; color:var(--muted);">{r['description']}</div>
+                    <div class="conf-bar-track"><div class="conf-bar-fill" style="width:{conf}%;"></div></div>
+                </div>"""
+        else:
+            flagged_html += '<div style="font-size:0.82rem; color:var(--muted); padding:12px;">Run Generate SAR to see why a transaction was flagged.</div>'
+        flagged_html += '</div>'
+        st.markdown(flagged_html, unsafe_allow_html=True)
+
+        # Raw SAR text preview
+        if ana.get("sar_text"):
+            with st.expander("📄 Full SAR Text"):
+                st.text(ana["sar_text"])
+
+    # ── Download PDF (placed AFTER editor so edits are captured) ──
+    st.markdown("---")
+    ana_final = st.session_state.get("last_analysis", {})
+    if ana_final:
+        # Sync latest widget values into narrative dict
+        narr_final = dict(st.session_state.get("sar_narrative", {}))
+        for key, _ in SAR_SECTIONS:
+            widget_key = f"sar_{key}"
+            if widget_key in st.session_state:
+                narr_final[key] = st.session_state[widget_key]
+
+        dl_col, info_col = st.columns([1, 2])
+        with dl_col:
+            try:
+                case_no = f"SAR-{datetime.now().strftime('%Y%m%d-%H%M')}"
+                pdf_bytes = build_sar_pdf(
+                    narrative=narr_final,
+                    row=txn_data,
+                    prob=ana_final.get("prob", 0),
+                    case_number=case_no,
+                )
+                st.download_button(
+                    label="📥 Download Edited SAR as PDF",
+                    data=pdf_bytes,
+                    file_name=f"{case_no}.pdf",
+                    mime="application/pdf",
+                    use_container_width=True,
+                    type="primary",
+                )
+            except Exception as e:
+                st.warning(f"PDF generation failed: {e}")
+        with info_col:
             st.markdown(f"""
-            <div class="card" style="margin-bottom:12px;">
-                <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
-                    <span style="font-size:0.85rem; font-weight:500;">{r['rule']}</span>
-                    <span class="badge badge-status">{r['confidence']}%</span>
+            <div class="card" style="padding:14px 18px;">
+                <div style="font-size:0.8rem; color:var(--muted); margin-bottom:6px;">
+                    The PDF will contain your <strong style="color:var(--text);">latest edited text</strong>
+                    from all five sections above — not the original AI draft.
+                    Edit any section, then click Download.
                 </div>
-                <div style="font-size:0.8rem; color:var(--muted);">{r['description']}</div>
-                <div class="conf-bar-track"><div class="conf-bar-fill" style="width:{r['confidence']}%;"></div></div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                    <span class="badge badge-status">Introduction</span>
+                    <span class="badge badge-status">Customer Profile</span>
+                    <span class="badge badge-status">Transaction Analysis</span>
+                    <span class="badge badge-status">Suspicious Indicators</span>
+                    <span class="badge badge-status">Conclusion</span>
+                </div>
             </div>
             """, unsafe_allow_html=True)
-
-        st.markdown('</div>', unsafe_allow_html=True)
-
-        # Report info
-        report = REPORTS[0]
-        score_color = "var(--risk-high)" if report["riskScore"] >= 70 else "var(--risk-medium)"
-        st.markdown(f"""
-        <div class="card">
-            <div class="card-header">Report Info</div>
-            <div style="font-size:0.85rem;">
-                <div style="display:flex; justify-content:space-between; padding:6px 0;"><span style="color:var(--muted);">Case</span><span style="font-weight:500;">{report['caseNumber']}</span></div>
-                <div style="display:flex; justify-content:space-between; padding:6px 0;"><span style="color:var(--muted);">Customer</span><span style="font-weight:500;">{report['customerName']}</span></div>
-                <div style="display:flex; justify-content:space-between; padding:6px 0;"><span style="color:var(--muted);">Risk Score</span><span style="font-weight:700; color:{score_color};">{report['riskScore']}/100</span></div>
-                <div style="display:flex; justify-content:space-between; padding:6px 0;"><span style="color:var(--muted);">Status</span>{status_badge(report['status'])}</div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+    else:
+        st.info("Run the model first (✨ Generate SAR), then edit the narrative sections and download the PDF.")
 
 
 # ============================================================
-# PAGE: AUDIT TRAIL
+# PAGE: AUDIT TRAIL  (live — no hardcoded data)
 # ============================================================
 def page_audit():
-    report = REPORTS[0]
-    trace = AUDIT_TRACE
-
     st.markdown("# Audit Trail")
-    st.markdown(f'<p class="subtitle">Full explainability for {report["caseNumber"]}</p>', unsafe_allow_html=True)
+    st.markdown('<p class="subtitle">Full explainability — every decision, edit and approval recorded.</p>', unsafe_allow_html=True)
 
-    # Case Summary
-    st.markdown(f"""
-    <div class="card">
-        <div class="card-header">Case Summary</div>
-        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:24px;">
-            <div><div style="font-size:0.7rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em;">Case</div><div style="font-weight:500; margin-top:4px;">{report['caseNumber']}</div></div>
-            <div><div style="font-size:0.7rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em;">Customer</div><div style="font-weight:500; margin-top:4px;">{report['customerName']}</div></div>
-            <div><div style="font-size:0.7rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em;">Risk Score</div><div style="font-weight:700; color:var(--risk-high); margin-top:4px;">{report['riskScore']}/100</div></div>
-            <div><div style="font-size:0.7rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em;">Status</div><div style="margin-top:4px;">{status_badge(report['status'])}</div></div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    all_logs = get_audit_logs()  # from audit_logs.json
+    case_id  = st.session_state.get("current_case_id")
+    ana      = st.session_state.get("last_analysis", {})
 
-    # Input Data
-    with st.expander("📊 Input Data", expanded=True):
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown(f"""
-            <div style="font-size:0.85rem;">
-                <div style="display:flex; justify-content:space-between; padding:6px 0;"><span style="color:var(--muted);">Transactions Analyzed</span><span style="font-weight:500;">{trace['inputData']['transactionCount']}</span></div>
-                <div style="display:flex; justify-content:space-between; padding:6px 0;"><span style="color:var(--muted);">Total Amount</span><span style="font-weight:500;">{fmt_currency(trace['inputData']['totalAmount'])}</span></div>
-                <div style="display:flex; justify-content:space-between; padding:6px 0;"><span style="color:var(--muted);">Date Range</span><span style="font-weight:500;">{trace['inputData']['dateRange']}</span></div>
+    # ── Case selector ─────────────────────────────────────────
+    decision_logs = [e for e in all_logs if e.get("event") == "DECISION"]
+    case_ids = list({e["customer_id"] for e in decision_logs})
+    if case_ids:
+        if case_id and case_id in case_ids:
+            default_idx = case_ids.index(case_id)
+        else:
+            default_idx = len(case_ids) - 1
+        selected_case = st.selectbox("View case:", case_ids, index=default_idx)
+        case_trail = get_case_trail(selected_case)
+        dec_entry  = next((e for e in case_trail if e["event"] == "DECISION"), None)
+    else:
+        st.info("No cases analysed yet. Go to **Generate SAR**, run the model, then return here.")
+        return
+
+    # ── Case summary banner ───────────────────────────────────
+    if dec_entry:
+        prob     = dec_entry.get("fraud_probability", 0)
+        risk_pct = dec_entry.get("risk_score_pct", round(prob * 100, 1))
+        decision = dec_entry.get("decision", "—")
+        color    = "var(--risk-high)" if risk_pct >= 80 else ("var(--risk-med)" if risk_pct >= 60 else "var(--risk-low)")
+        st.markdown(f"""
+        <div class="card">
+            <div class="card-header">📋 Case Summary</div>
+            <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:20px;">
+                <div><div class="metric-label">CASE ID</div><div style="font-weight:600; font-size:0.95rem; margin-top:4px;">{selected_case}</div></div>
+                <div><div class="metric-label">RISK SCORE</div><div style="font-weight:800; font-size:1.3rem; color:{color}; margin-top:4px;">{risk_pct}%</div></div>
+                <div><div class="metric-label">DECISION</div><div style="font-weight:700; font-size:0.95rem; margin-top:4px;">{decision}</div></div>
+                <div><div class="metric-label">ANALYST</div><div style="font-weight:500; font-size:0.9rem; margin-top:4px;">{dec_entry.get('analyst','—')}</div></div>
             </div>
-            """, unsafe_allow_html=True)
-        with c2:
-            st.markdown('<div style="font-size:0.85rem; color:var(--muted); margin-bottom:8px;">Rules Triggered:</div>', unsafe_allow_html=True)
-            tags = " ".join(f'<span class="badge badge-tag">{r}</span>' for r in trace["inputData"]["rulesTriggered"])
-            st.markdown(f'<div style="display:flex; flex-wrap:wrap; gap:6px;">{tags}</div>', unsafe_allow_html=True)
+        </div>
+        """, unsafe_allow_html=True)
 
-    # Rule Detection
-    with st.expander("⚙️ Rule Detection Results", expanded=True):
-        for rd in trace["ruleDetection"]:
-            pct = int(rd["confidence"] * 100)
+    # ── Signals triggered ─────────────────────────────────────
+    if dec_entry and dec_entry.get("signals_triggered"):
+        with st.expander("⚡ Signals Triggered", expanded=True):
+            for sig in dec_entry["signals_triggered"]:
+                pct = min(int(sig.get("value", 0) / max(sig.get("threshold", 1), 0.0001) * 100), 99)
+                st.markdown(f"""
+                <div style="display:flex; align-items:center; gap:16px; padding:12px 16px;
+                            border:1px solid var(--border); border-radius:10px; margin-bottom:8px;">
+                    <div style="flex:1;">
+                        <div style="font-weight:600; font-size:0.87rem;">{sig['signal']}</div>
+                        <div style="font-size:0.8rem; color:var(--muted); margin-top:3px;">{sig['detail']}</div>
+                    </div>
+                    <div style="text-align:right; min-width:80px;">
+                        <div style="font-size:0.75rem; color:var(--muted);">value / threshold</div>
+                        <div style="font-weight:700; color:var(--accent); font-size:0.9rem;">
+                            {sig['value']} / {sig['threshold']}
+                        </div>
+                        <div class="conf-bar-track" style="width:80px; margin-top:4px;">
+                            <div class="conf-bar-fill" style="width:{min(pct,100)}%;"></div>
+                        </div>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+    # ── Feature importance ────────────────────────────────────
+    top_feats = (dec_entry or {}).get("top_features") or ana.get("top_features", [])
+    if top_feats:
+        with st.expander("🧠 Top-10 Model Features (why this score?)", expanded=True):
+            max_imp = max(f["importance"] for f in top_feats) or 1
+            for f in top_feats:
+                bar_w = int(f["importance"] / max_imp * 100)
+                st.markdown(f"""
+                <div style="display:flex; align-items:center; gap:12px; padding:8px 0;
+                            border-bottom:1px solid var(--border);">
+                    <div style="width:180px; font-size:0.82rem; font-weight:500; color:var(--text);">
+                        {f['feature']}
+                    </div>
+                    <div style="flex:1;">
+                        <div class="conf-bar-track">
+                            <div class="conf-bar-fill" style="width:{bar_w}%;"></div>
+                        </div>
+                    </div>
+                    <div style="width:60px; text-align:right; font-size:0.8rem; color:var(--muted);">
+                        imp {f['importance']:.4f}
+                    </div>
+                    <div style="width:80px; text-align:right; font-size:0.8rem; color:var(--accent);">
+                        val {f['value']}
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+    # ── Transaction snapshot ──────────────────────────────────
+    snap = (dec_entry or {}).get("txn_snapshot", {})
+    if snap:
+        with st.expander("📊 Transaction Snapshot at Decision Time"):
+            rows = "".join(
+                f"<tr><td style='color:var(--muted); padding:7px 12px;'>{k}</td>"
+                f"<td style='font-weight:500; padding:7px 12px;'>{v}</td></tr>"
+                for k, v in snap.items()
+            )
             st.markdown(f"""
-            <div style="display:flex; align-items:center; gap:16px; padding:16px; border:1px solid var(--border); border-radius:8px; margin-bottom:8px;">
-                <div style="flex:1;">
-                    <div style="font-weight:500; font-size:0.85rem;">{rd['rule']}</div>
-                    <div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">{rd['evidence']}</div>
-                </div>
-                <div style="text-align:right; flex-shrink:0;">
-                    <div style="font-weight:700; color:var(--accent);">{pct}%</div>
-                    <div class="conf-bar-track" style="width:64px;"><div class="conf-bar-fill" style="width:{pct}%;"></div></div>
-                </div>
-            </div>
+            <table class="styled-table"><thead><tr><th>Field</th><th>Value</th></tr></thead>
+            <tbody>{rows}</tbody></table>
             """, unsafe_allow_html=True)
 
-    # AI Generation Trace
-    st.markdown('<div class="card"><div class="card-header">💬 AI Generation Trace</div></div>', unsafe_allow_html=True)
-    tab1, tab2, tab3 = st.tabs(["Prompt", "Context", "Output"])
-    with tab1:
-        st.markdown(f"""
-        <div style="background:rgba(10,37,64,0.03); border:1px solid rgba(10,37,64,0.1); border-radius:8px; padding:24px;">
-            <pre style="font-size:0.85rem; white-space:pre-wrap; font-family:monospace; margin:0;">{trace['aiGeneration']['prompt']}</pre>
-        </div>
-        <div style="margin-top:12px; font-size:0.75rem; color:var(--muted);">Model: {trace['aiGeneration']['model']} • Generated: {trace['aiGeneration']['timestamp']}</div>
-        """, unsafe_allow_html=True)
-    with tab2:
-        st.markdown(f"""
-        <div style="background:rgba(20,184,166,0.03); border:1px solid rgba(20,184,166,0.1); border-radius:8px; padding:24px;">
-            <pre style="font-size:0.85rem; white-space:pre-wrap; font-family:monospace; margin:0;">{trace['aiGeneration']['context']}</pre>
-        </div>
-        """, unsafe_allow_html=True)
-    with tab3:
-        st.markdown(f"""
-        <div style="background:rgba(46,144,250,0.03); border:1px solid rgba(46,144,250,0.1); border-radius:8px; padding:24px;">
-            <div style="font-size:0.85rem; line-height:1.7;">{trace['aiGeneration']['output']}</div>
-        </div>
-        """, unsafe_allow_html=True)
-
-    # Sentence-Level Explainability
-    st.markdown('<div class="card"><div class="card-header">👁️ Sentence-Level Explainability</div><div style="font-size:0.85rem; color:var(--muted); margin-bottom:16px;">Click any sentence to see its data provenance and confidence.</div></div>', unsafe_allow_html=True)
-
-    for i, se in enumerate(trace["sentenceExplainability"]):
-        pct = int(se["confidence"] * 100)
-        with st.expander(f"ℹ️ {se['sentence']}  —  {pct}%", expanded=False):
-            st.markdown(f'<div style="font-size:0.75rem; color:var(--muted); text-transform:uppercase; letter-spacing:0.05em; margin-bottom:8px;">📊 Source: {se["source"]}</div>', unsafe_allow_html=True)
-            for dp in se["dataPoints"]:
-                st.markdown(f'<div style="display:flex; align-items:center; gap:8px; font-size:0.85rem; margin-bottom:4px;"><div style="width:6px; height:6px; border-radius:50%; background:var(--accent);"></div>{dp}</div>', unsafe_allow_html=True)
-
-    # Timeline
-    st.markdown('<div class="card"><div class="card-header">🕐 Audit Timeline</div>', unsafe_allow_html=True)
-    st.markdown('<div class="timeline-line">', unsafe_allow_html=True)
-    for entry in trace["timeline"]:
-        dot_class = "timeline-dot-ai" if entry["actorType"] == "ai" else "timeline-dot-human"
-        icon = "🤖" if entry["actorType"] == "ai" else "👤"
-        st.markdown(f"""
+    # ── Timeline (built from real audit events) ───────────────
+    timeline_html = '<div class="card"><div class="card-header">🕐 Audit Timeline</div><div class="timeline-line">'
+    for entry in sorted(case_trail, key=lambda e: e.get("time", "")):
+        event = entry.get("event", "")
+        if event == "DECISION":
+            icon, dot, label = "🤖", "timeline-dot-ai",    f"Decision — {entry.get('decision')} ({entry.get('risk_score_pct')}% risk)"
+            detail = f"Model v{entry.get('model_version','?')} • {len(entry.get('signals_triggered',[]))} signals triggered • Analyst: {entry.get('analyst','system')}"
+        elif event == "HUMAN_EDIT":
+            icon, dot, label = "✏️", "timeline-dot-human", f"Narrative Edited — section: {entry.get('section','?')}"
+            delta = entry.get("char_delta", 0)
+            detail = f"By {entry.get('analyst','?')} • {'+' if delta >= 0 else ''}{delta} characters"
+        elif event == "APPROVAL":
+            icon, dot, label = "✅", "timeline-dot-human", "Filing Approved"
+            detail = f"Approved by {entry.get('analyst','?')} • Decision: {entry.get('decision','?')}"
+        else:
+            icon, dot, label = "📌", "timeline-dot-ai", event
+            detail = ""
+        timeline_html += f"""
         <div class="timeline-entry">
-            <div class="timeline-dot {dot_class}"></div>
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                <span style="font-size:0.85rem; font-weight:500;">{icon} {entry['action']}</span>
-                <span style="font-size:0.75rem; color:var(--muted);">{entry['timestamp']}</span>
+            <div class="timeline-dot {dot}"></div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                <span style="font-size:0.87rem; font-weight:600;">{icon} {label}</span>
+                <span style="font-size:0.73rem; color:var(--muted);">{entry.get('time','')[:19]}</span>
             </div>
-            <div style="font-size:0.8rem; color:var(--muted);">{entry['details']}</div>
-            <div style="font-size:0.7rem; color:rgba(107,122,141,0.6);">{entry['actor']}</div>
-        </div>
-        """, unsafe_allow_html=True)
-    st.markdown('</div></div>', unsafe_allow_html=True)
+            <div style="font-size:0.8rem; color:var(--muted);">{detail}</div>
+        </div>"""
+    timeline_html += '</div></div>'
+    st.markdown(timeline_html, unsafe_allow_html=True)
 
-    # Human vs AI Diff
-    st.markdown('<div class="card"><div class="card-header">🔀 Human vs AI Comparison</div>', unsafe_allow_html=True)
-    for edit in trace["humanEdits"]:
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown(f"""
-            <div class="diff-ai">
-                <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
-                    <span style="font-size:0.75rem; font-weight:600; color:var(--risk-high); text-transform:uppercase; letter-spacing:0.05em;">🤖 AI Original</span>
+    # ── Human vs AI diff (real edits) ────────────────────────
+    edit_events = [e for e in case_trail if e.get("event") == "HUMAN_EDIT"]
+    if edit_events:
+        st.markdown('<div class="card"><div class="card-header">🔀 Human vs AI — Edit Comparison</div>', unsafe_allow_html=True)
+        for edit in edit_events:
+            section_label = edit.get("section", "unknown").replace("_", " ").title()
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown(f"""
+                <div class="diff-ai">
+                    <div style="font-size:0.72rem; font-weight:700; color:var(--risk-high);
+                                text-transform:uppercase; letter-spacing:0.05em; margin-bottom:10px;">
+                        🤖 AI Draft — {section_label}
+                    </div>
+                    <div style="font-size:0.85rem; line-height:1.65;">{edit.get('original','')}</div>
                 </div>
-                <div style="font-size:0.85rem; line-height:1.6; color:rgba(10,37,64,0.7);">{edit['original']}</div>
-            </div>
-            """, unsafe_allow_html=True)
-        with c2:
-            st.markdown(f"""
-            <div class="diff-human">
-                <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
-                    <span style="font-size:0.75rem; font-weight:600; color:var(--risk-low); text-transform:uppercase; letter-spacing:0.05em;">👤 Human Edited</span>
+                """, unsafe_allow_html=True)
+            with c2:
+                delta = edit.get("char_delta", 0)
+                st.markdown(f"""
+                <div class="diff-human">
+                    <div style="font-size:0.72rem; font-weight:700; color:var(--risk-low);
+                                text-transform:uppercase; letter-spacing:0.05em; margin-bottom:10px;">
+                        👤 Analyst Edit — {section_label}
+                    </div>
+                    <div style="font-size:0.85rem; line-height:1.65;">{edit.get('edited','')}</div>
+                    <div style="font-size:0.73rem; color:var(--muted); margin-top:10px;">
+                        By {edit.get('analyst','?')} &nbsp;•&nbsp;
+                        {'+' if delta >= 0 else ''}{delta} chars &nbsp;•&nbsp; {edit.get('time','')[:19]}
+                    </div>
                 </div>
-                <div style="font-size:0.85rem; line-height:1.6; color:rgba(10,37,64,0.7);">{edit['edited']}</div>
-                <div style="font-size:0.75rem; color:var(--muted); margin-top:12px;">Edited by {edit['editor']} on {edit['timestamp']}</div>
-            </div>
-            """, unsafe_allow_html=True)
-    st.markdown('</div>', unsafe_allow_html=True)
+                """, unsafe_allow_html=True)
+        st.markdown('</div>', unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="card" style="border-left:3px solid var(--muted);"><div style="font-size:0.85rem; color:var(--muted);">No human edits recorded for this case yet. Edit sections in Generate SAR and click 💾 Save Draft.</div></div>', unsafe_allow_html=True)
 
 
 # ============================================================
@@ -1184,11 +2393,13 @@ def page_analytics():
     st.markdown("# Analytics")
     st.markdown('<p class="subtitle">Risk trends, case volumes, and typology distribution.</p>', unsafe_allow_html=True)
 
+    monthly_risk_data, case_volume_data, typology_data = build_analytics_data()
+
     c1, c2 = st.columns(2)
 
     with c1:
         st.markdown('<div class="card"><div class="card-header">Risk Distribution by Month</div></div>', unsafe_allow_html=True)
-        df = pd.DataFrame(MONTHLY_RISK)
+        df = pd.DataFrame(monthly_risk_data)
         fig = go.Figure()
         fig.add_trace(go.Bar(x=df["month"], y=df["high"], name="High", marker_color="#EF4444"))
         fig.add_trace(go.Bar(x=df["month"], y=df["medium"], name="Medium", marker_color="#F59E0B"))
@@ -1200,7 +2411,7 @@ def page_analytics():
 
     with c2:
         st.markdown('<div class="card"><div class="card-header">Cases & SAR Filings Over Time</div></div>', unsafe_allow_html=True)
-        df = pd.DataFrame(CASE_VOLUME)
+        df = pd.DataFrame(case_volume_data)
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=df["month"], y=df["cases"], mode="lines+markers", name="Cases", line=dict(color="#2E90FA", width=2)))
         fig.add_trace(go.Scatter(x=df["month"], y=df["sars"], mode="lines+markers", name="SARs Filed", line=dict(color="#BFA36F", width=2)))
@@ -1210,7 +2421,7 @@ def page_analytics():
         st.plotly_chart(fig, use_container_width=True)
 
     st.markdown('<div class="card"><div class="card-header">Typology Distribution</div></div>', unsafe_allow_html=True)
-    df = pd.DataFrame(TYPOLOGY_DIST)
+    df = pd.DataFrame(typology_data)
     colors = ["#EF4444", "#F59E0B", "#14B8A6", "#2E90FA", "#BFA36F", "#94A3B8"]
     fig = px.pie(df, values="value", names="name", color_discrete_sequence=colors, hole=0)
     fig.update_layout(height=350, margin=dict(l=0,r=0,t=10,b=0),
@@ -1226,21 +2437,52 @@ def page_settings():
     st.markdown("# Settings")
     st.markdown('<p class="subtitle">Manage your account and preferences.</p>', unsafe_allow_html=True)
 
-    with st.container():
-        st.markdown('<div class="card"><div class="card-header">Profile</div></div>', unsafe_allow_html=True)
+    c1, c2 = st.columns(2)
+
+    with c1:
+        st.markdown('<div class="card"><div class="card-header">👤 Profile</div>', unsafe_allow_html=True)
         st.session_state.user_name = st.text_input("Full Name", value=st.session_state.user_name)
-        st.session_state.user_role = st.selectbox("Role", ["analyst", "compliance_officer", "regulator"],
-                                                   index=["analyst", "compliance_officer", "regulator"].index(st.session_state.user_role),
-                                                   format_func=lambda x: x.replace("_", " ").title())
-        if st.button("Save Changes"):
+        st.session_state.user_role = st.selectbox(
+            "Role", ["analyst", "compliance_officer", "regulator"],
+            index=["analyst", "compliance_officer", "regulator"].index(st.session_state.user_role),
+            format_func=lambda x: x.replace("_", " ").title()
+        )
+        if st.button("Save Profile", type="primary"):
             st.success("Profile saved!")
+        st.markdown('</div>', unsafe_allow_html=True)
 
-    st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
+    with c2:
+        st.markdown('<div class="card"><div class="card-header">🎨 Appearance & Preferences</div>', unsafe_allow_html=True)
 
-    st.markdown('<div class="card"><div class="card-header">Preferences</div></div>', unsafe_allow_html=True)
-    st.toggle("Email Notifications", value=True, help="Receive alerts via email")
-    st.toggle("Auto-generate SAR Drafts", value=True, help="AI generates drafts for high-risk cases")
-    st.toggle("Dark Mode", value=False, help="Switch to dark theme")
+        dark_on = st.toggle(
+            "Dark Mode",
+            value=st.session_state.dark_mode,
+            help="Switch between light and dark theme"
+        )
+        if dark_on != st.session_state.dark_mode:
+            st.session_state.dark_mode = dark_on
+            st.rerun()
+
+        st.toggle("Email Notifications", value=True,  help="Receive alerts via email")
+        st.toggle("Auto-generate SAR Drafts", value=True, help="AI generates drafts for high-risk cases")
+        st.markdown('</div>', unsafe_allow_html=True)
+
+    # Theme preview
+    mode_label = "🌙 Dark Mode" if st.session_state.dark_mode else "☀️ Light Mode"
+    accent = "#3B9EFF" if st.session_state.dark_mode else "#2563EB"
+    bg     = "#1A1F2E"  if st.session_state.dark_mode else "#FFFFFF"
+    txt    = "#E8EDF5"  if st.session_state.dark_mode else "#0F172A"
+    st.markdown(f"""
+    <div class="card" style="background:{bg}; border-color:{'#2A3040' if st.session_state.dark_mode else '#E2E8F0'};">
+        <div class="card-header" style="color:{txt};">{mode_label} Preview</div>
+        <div style="display:flex; gap:12px; flex-wrap:wrap;">
+            <div style="background:{accent}; color:#fff; padding:6px 16px; border-radius:8px; font-size:0.8rem; font-weight:600;">Primary Button</div>
+            <span style="background:rgba(220,38,38,0.12); color:#F87171; border:1px solid rgba(220,38,38,0.25); padding:3px 11px; border-radius:999px; font-size:0.72rem; font-weight:700;">HIGH</span>
+            <span style="background:rgba(217,119,6,0.12); color:#FBB040; border:1px solid rgba(217,119,6,0.25); padding:3px 11px; border-radius:999px; font-size:0.72rem; font-weight:700;">MEDIUM</span>
+            <span style="background:rgba(22,163,74,0.12); color:#4ADE80; border:1px solid rgba(22,163,74,0.25); padding:3px 11px; border-radius:999px; font-size:0.72rem; font-weight:700;">LOW</span>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
 
 
 # ============================================================

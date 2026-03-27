@@ -6,20 +6,18 @@ model = joblib.load("saved_model/fraud_model.pkl")
 scaler = joblib.load("saved_model/scaler.pkl")
 
 features = [
-    "amount_ngn",
-    "velocity_score",
-    "geo_anomaly_score",
-    "spending_deviation_score",
-    "txn_count_last_1h",
-    "txn_count_last_24h",
-    "merchant_fraud_rate",
-    "channel_risk_score",
-    "location_fraud_risk",
-    "persona_fraud_risk",
-    "is_device_shared",
-    "is_ip_shared",
-    "is_night_txn",
-    "is_weekend"
+    "amount", "foreign_txn", "crypto_ratio", "salary", "txn_freq",
+    "salary_vs_amount", "foreign_ratio", "high_amount_flag", "crypto_flag",
+    "velocity_score", "layering_score", "round_amount", "smurfing_score",
+    "offshore_score", "behavior_deviation", "is_night", "night_ratio",
+    "is_weekend", "burst_score", "same_amount_ratio", "new_country_flag",
+    "rolling_24h_amount", "velocity_amount_ratio", "unique_hours", "time_diversity",
+    "time_ts", "user_avg_amount", "historical_max", "beyond_historical",
+    "occupation_Business", "occupation_Employee", "occupation_Freelancer",
+    "channel_Card", "channel_Crypto", "channel_UPI", "channel_Wire",
+    "country_India", "country_Singapore", "country_UAE", "country_UK", "country_USA",
+    "counterparty_Family", "counterparty_Hospital", "counterparty_Merchant",
+    "counterparty_Shell", "counterparty_Unknown", "counterparty_Wallet",
 ]
 
 def classify_case(prob, data):
