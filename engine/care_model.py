@@ -74,38 +74,63 @@ def analyze_context(row):
 
 def multi_signal_decision(prob, row):
 
-    signals = 0
+    triggered = []
 
     # ML signal
     if prob >= 0.6:
-        signals += 1
+        triggered.append({
+            "signal": "ML Fraud Score",
+            "value": round(prob, 4),
+            "threshold": 0.6,
+            "detail": f"Model probability {round(prob*100,1)}% exceeds 60% alert threshold"
+        })
 
     # Context signal
-    if row["behavior_deviation"] > 1.5:
-        signals += 1
+    if row.get("behavior_deviation", 0) > 1.5:
+        triggered.append({
+            "signal": "Behaviour Deviation",
+            "value": round(row.get("behavior_deviation", 0), 3),
+            "threshold": 1.5,
+            "detail": f"Spending deviation {round(row.get('behavior_deviation',0),2)}x above historical baseline"
+        })
 
     # Counterparty signal
-    if row["counterparty_risk"] > 50:
-        signals += 1
+    if row.get("counterparty_risk", 0) > 50:
+        triggered.append({
+            "signal": "High-Risk Counterparty",
+            "value": row.get("counterparty_risk", 0),
+            "threshold": 50,
+            "detail": f"Counterparty risk score {row.get('counterparty_risk',0)} (Shell/Unknown entity)"
+        })
 
     # Network signal
-    if row["network_risk"] > 200:
-        signals += 1
+    if row.get("network_risk", 0) > 200:
+        triggered.append({
+            "signal": "Network / Mule Activity",
+            "value": round(row.get("network_risk", 0), 1),
+            "threshold": 200,
+            "detail": f"Network risk score {round(row.get('network_risk',0),1)} suggests coordinated activity"
+        })
 
     # Velocity signal
-    if row["txn_freq"] > 30:
-        signals += 1
+    if row.get("txn_freq", 0) > 30:
+        triggered.append({
+            "signal": "Transaction Velocity",
+            "value": row.get("txn_freq", 0),
+            "threshold": 30,
+            "detail": f"{row.get('txn_freq',0)} transactions in 30 days exceeds velocity threshold"
+        })
 
+    signal_count = len(triggered)
 
-    # Final decision
-    if signals >= 3:
-        return "AUTO_SAR", signals
+    if signal_count >= 3:
+        return "AUTO_SAR", triggered
 
-    elif signals == 2:
-        return "HUMAN_REVIEW", signals
+    elif signal_count == 2:
+        return "HUMAN_REVIEW", triggered
 
     else:
-        return "NO_ACTION", signals
+        return "NO_ACTION", triggered
 
 
 # --------------------------------------------
